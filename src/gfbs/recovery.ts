@@ -114,7 +114,7 @@ export class FlatBufferRecovery {
                     const body = this.code.inspect(method);
                     for (const call of this.code.calls(body, "offset")) {
                         const offset = this.code.argument(body, call, "edx");
-                        if (offset !== undefined && offset >= 4 && offset % 2 === 0) keys.add((offset - 4) / 2);
+                        if (offset !== undefined && offset >= 4 && offset <= 65532 && offset % 2 === 0) keys.add((offset - 4) / 2);
                     }
                 }
                 if (!method.parameterCount || method.parameters[0].type.name !== gfbsConstant.builder) continue;
@@ -133,7 +133,7 @@ export class FlatBufferRecovery {
                 }
                 for (const call of this.code.calls(instructions, "required")) {
                     const offset = this.code.argument(instructions, call, "r8d");
-                    if (offset !== undefined && offset >= 4 && offset % 2 === 0) required.add((offset - 4) / 2);
+                    if (offset !== undefined && offset >= 4 && offset <= 65532 && offset % 2 === 0) required.add((offset - 4) / 2);
                 }
                 const calls = this.code.writers.flatMap(writer => this.code.calls(instructions, writer.address).map(call => ({
                     id: this.code.argument(instructions, call, "edx"), call, writer
@@ -203,11 +203,15 @@ export class FlatBufferRecovery {
                 payloadObserved: reads?.some(read => read.position === present?.position && FlatBufferReader.matches(read, type)) || undefined
             });
         }
-        const minimum = Math.max(0, ...Array.from([...seen, ...writers.keys()], id => id + 1));
+        const minimum = Math.max(0, ...Array.from([...seen, ...writers.keys(), ...required], id => id + 1));
         const count = counts.size === 1 ? counts.values().next().value : undefined;
         table.fieldCount = count !== undefined && count >= minimum ? count : undefined;
         table.fieldCountObserved = table.fieldCount !== undefined && table.fieldCount === observedCount || undefined;
-        if (table.fieldCount === undefined) table.unresolved.push(counts.size ? "conflicting declared field count" : "declared field count");
+        if (table.fieldCount === undefined && (counts.size || minimum === 0)) {
+            const candidates = [...counts].sort((a, b) => a - b).join(", ");
+            table.unresolved.push(candidates ? `conflicting declared field count (minimum ${minimum}; builder: ${candidates})` :
+                "no evidence for table slots");
+        }
         const end = Math.max(table.fieldCount ?? 0, minimum);
         table.observedFieldCount = minimum;
         for (let id = 0; id < end; id++) {

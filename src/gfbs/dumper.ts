@@ -36,13 +36,15 @@ export class FlatBufferDumper {
         const path = output ?? Process.mainModule.path.replace(/[^\\/]+$/, "") +
             "RuntimeDump\\gfbs-probe\\" + identifier(result.name) + ".fbs";
         this.write(path, result.text);
-        return { output: path, name: result.root.name, unresolved: result.unresolved };
+        const { name, fieldCount, observedFieldCount } = result.root;
+        return { output: path, name, fieldCount, observedFieldCount, unresolved: result.unresolved };
     };
 
     readonly dumpAll = async (options?: FlatBufferDumpOptions | null) => {
         if (this.active) throw new Error("A FlatBuffers export is already running");
         const batchSize = options?.batchSize ?? 32;
         if (!Number.isSafeInteger(batchSize) || batchSize <= 0) throw new Error("Invalid FlatBuffers batchSize");
+        const output = options?.output ?? Process.mainModule.path.replace(/[^\\/]+$/, "") + "RuntimeDump\\dump.fbs";
         this.active = true;
         try {
             const { recovery, entries } = withThread(() => ({
@@ -64,10 +66,16 @@ export class FlatBufferDumper {
             }
             const schema = withThread(() => recovery.probe(() => recovery.schema(objects)));
             const { text, unresolved } = new FlatBuffersRenderer(schema).render();
-            const output = options?.output ?? Process.mainModule.path.replace(/[^\\/]+$/, "") + "RuntimeDump\\dump.fbs";
             const errors = failed.map(({ name, error }) => "// UNRESOLVED " + name + ": " + error.replace(/[\r\n]+/g, " "));
             this.write(output, errors.length ? text + "\n" + errors.join("\n") + "\n" : text);
-            return { output, objects: schema.objects.length, failed, unresolved };
+            const declaredFieldCountUnresolved = schema.objects.filter(object => !object.isStruct && object.fieldCount === undefined).length;
+            const objectsWritten = schema.objects.filter(object => !object.isStruct || object.byteSize !== undefined).length;
+            send({ event: "gfbs-complete", output, objects: objectsWritten, failed: failed.length, unresolved: unresolved.length,
+                declaredFieldCountUnresolved });
+            return { output, objects: schema.objects.length, failed, unresolved, declaredFieldCountUnresolved };
+        } catch (error) {
+            send({ event: "gfbs-error", output, error: String(error) });
+            throw error;
         } finally { this.active = false; }
     };
 

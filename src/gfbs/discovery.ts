@@ -7,7 +7,7 @@ export type FlatBufferKind = "table" | "struct";
 
 export function flatBufferKind(klass: Il2CppClass): FlatBufferKind | undefined {
     const type = klass.type;
-    const generated = type.tag === Il2CppTypeEnum.IL2CPP_TYPE_VALUETYPE ||
+    const generated = (type.tag === Il2CppTypeEnum.IL2CPP_TYPE_VALUETYPE && klass.genericContainer.isNull()) ||
         (type.tag === Il2CppTypeEnum.IL2CPP_TYPE_GENERICINST && isHashTable(type.name) && klass.isValueType);
     if (!generated || type.isEnum ||
         !klass.interfaces.some(type => type.name === gfbsConstant.contract)) return undefined;

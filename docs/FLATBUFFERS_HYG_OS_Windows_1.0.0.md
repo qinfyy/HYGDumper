@@ -16,8 +16,16 @@ Windows x64 客户端加载了 `FlatBuffers.dll`。`Assembly-Common.dll` 的具�
 
 ## 导出边界
 
+`HashTable32<T>` 和 `HashTable64<T>` 的开放定义在 HYG 1.0.0 的元数据中带有 `genericContainer`。导出从引用它们的字段恢复具体的 `HashTable32<TextMapRow>` 和 `HashTable64<BD765E2DA31429F7>` 实例。
+
 生成代码中的 `StartTable`（RVA `0xD9B09F0`）提供声明总槽数。混淆表 `B7838AE67C33E3BC` 的生成入口（RVA `0x7FA9280`）实测传入 `2`。外部写入器 `E81B03FC98BC260E.F85BA1379A5110D0`（RVA `0xC7F5830`）在 `0xC7F597C` 传入 `12`，在 `0xC7F5A47` 调用 `EndTable`，随后用同一个 Builder 的缓冲区和换算后的表位置调用 `BActivityBannerCfg.__init`（RVA `0x7316560`，调用点 `0xC7F5ACF`）。因此该声明值归属 `BActivityBannerCfg`。
 
-读侧从已知槽位取得字段数下界。由于 `EndTable`（RVA `0xD9AD5B0`）按实际写入裁去尾部空槽，缺少能确认总槽数的写侧证据时，源码保留 `UNRESOLVED declared field count`。遇到已知范围内的未知槽位时，渲染器用带 `deprecated` 的占位声明保留后续字段 ID。
+`StartTable` 在 RVA `0xD9B0A4B` 将声明槽数写入 Builder 的 `+0x44`。`EndTable`（RVA `0xD9AD5B0`）在 `0xD9AD6D1` 读取该值，随后从末尾向前跳过未写入的槽位。访问器、写入的字段 ID 和样本 vtable 都只能给出槽数下界。`BMobilePhoneCfg` 可探得槽位 `0` 到 `9`，`TextMapTable` 可探得槽位 `0`，但这两张表的原始声明没有可验证的上界。
+
+可执行段中的 `StartTable` 直接调用和尾跳指向 `A6021BFF1CC25DAD`、`A79EEEA42E0606DF`、`B7838AE67C33E3BC` 的生成写入器及上述外部写入器。在混淆回调 `E55BCE0A86D23AC4.AF173754CA38C67C`（RVA `0x7D99170`）、`FC07C605960AF739.AF173754CA38C67C`（RVA `0x81F3280`）和 `B11B489B711E2847.AF173754CA38C67C`（RVA `0x633F840`）中，`Verifier.VerifyTableStart`（RVA `0xD9A9C90`）只接收表位置，后续 `Verify*` 逐个接收待校验的槽位偏移。
+
+恢复槽数下界时，除访问器和 `Add*` 的字段 ID 外，也纳入生成代码传给 `FlatBufferBuilder.Required` 的有效槽位偏移。导出文件头说明未确认声明槽数的表按下界生成，已确认的表逐个标注原始声明槽数。`gfbs.probe` 和 `gfbs.dump` 都返回 `fieldCount`（已确认的声明槽数）和 `observedFieldCount`（槽数下界）。
+
+写侧候选冲突或低于下界时，导出标记 `UNRESOLVED` 并列出候选值。完全没有槽位证据的表也标记 `UNRESOLVED`。已知范围内的未知槽位用带 `deprecated` 的占位声明保留后续字段 ID。
 
 全量导出经 `flatc --binary --schema` 编译为 BFBS。混淆标量表、带内联 struct 的表向量、可空表引用和 64 位哈希桶均通过本地二进制往返。

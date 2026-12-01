@@ -16,7 +16,10 @@ export class FlatBuffersRenderer {
     constructor(private readonly schema: FlatBufferSchema<RecoveredObject>) {}
 
     render(root?: RecoveredObject): { text: string; unresolved: string[] } {
-        const lines = ["// HYG_OS_Windows_1.0.0 FlatBuffers accessor reconstruction", ""], unresolved: string[] = [];
+        const lines = ["// HYG_OS_Windows_1.0.0 FlatBuffers accessor reconstruction"], unresolved: string[] = [];
+        const lowerBounds = this.schema.objects.filter(object => !object.isStruct && object.fieldCount === undefined).length;
+        if (lowerBounds) lines.push(`// Tables without a verified declared slot count: ${lowerBounds}. Their exported slot counts are lower bounds.`);
+        lines.push("");
         const names = new Set<string>();
         for (const enumeration of this.schema.enums) {
             const name = this.declare(lines, enumeration.name, names);
@@ -27,6 +30,7 @@ export class FlatBuffersRenderer {
             for (const item of object.unresolved) this.unresolved(lines, unresolved, object.name, item);
             if (object.isStruct && object.byteSize === undefined) continue;
             const name = this.declare(lines, object.name, names);
+            if (!object.isStruct && object.fieldCount !== undefined) lines.push(`// Verified declared slot count is ${object.fieldCount}.`);
             lines.push((object.isStruct ? "struct " : "table ") + name + " {");
             const fieldNames = new Set<string>();
             const slots = new Map(object.fields.map(field => [field.id, field]));
