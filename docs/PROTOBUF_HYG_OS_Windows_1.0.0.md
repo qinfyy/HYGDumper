@@ -11,6 +11,8 @@
 
 `Proto.CmdChatReflection::get_Descriptor`（RVA `0x681A8B0`）返回由其静态构造方法（RVA `0x681A8F0`）创建的 `Google.Protobuf.Reflection.FileDescriptor`。构造方法在 RVA `0x681DC2A` 调用 `FileDescriptor.FromGeneratedCode`（RVA `0x13C434F0`），传入生成代码中的描述符字节和依赖对象。
 
-`FileDescriptor::.ctor`（RVA `0x13C6C5F0`）对应的布局将 `SerializedData` 和 `Dependencies` 分别存到 `+0x30` 和 `+0x40`。`ByteString.ToByteArray`（RVA `0x13CA9040`）返回描述符字节。消息探查使用 `DescriptorBase` 的 File 和 FullName 布局，分别由 RVA `0x13C9A930` 和 `0x13C9A910` 确认。
+`FileDescriptor::get_Proto`（RVA `0x13C6B400`）读取 `this + 0x10`，`MessageDescriptor::get_Proto`（RVA `0x13C6E420`）读取 `this + 0x38`。导出和单消息探查通过这两个托管 getter 进入描述符模型，再读取生成属性和 `RepeatedField<T>`。依赖由 `FileDescriptor::get_Dependencies`（RVA `0x13C6B910`）读取。消息探查通过 `DescriptorBase::get_File`（RVA `0x13C9A930`）和 `get_FullName`（RVA `0x13C9A910`）取得归属文件和全名。
 
-默认在 `Assembly-Common.dll` 和 `Assembly-CSharp.dll` 中发现返回 `Google.Protobuf.Reflection.FileDescriptor` 的生成类，递归读取真实依赖。FDS 保留原始 FileDescriptorProto 字节，包括文本渲染未表达的选项。运行时样本 `proto.ChannelChatReq` 的字段号为 `1`、`2`、`3`，所属 `cmd/cmd_chat.proto` 导入 `define/define_item.proto` 和 `define/define_player.proto`。已在客户端验证查询和导出，并用 `protoc` 重编译生成的源码。
+`FileDescriptor::.ctor`（RVA `0x13C6C5F0`）将原始 `SerializedData` 保存在 `this + 0x30`。`ByteString.ToByteArray`（RVA `0x13CA9040`）返回原始描述符字节，用于写入 FDS。文本模型以该版本 `Google.Protobuf.dll` 的生成属性为准，选项使用 `Has*` 属性区分缺省值和显式设置。
+
+默认在 `Assembly-Common.dll` 和 `Assembly-CSharp.dll` 中发现返回 `Google.Protobuf.Reflection.FileDescriptor` 的生成类，递归读取真实依赖。FDS 保留原始 FileDescriptorProto 字节，包括文本渲染未表达的选项。此前的客户端样本 `proto.ChannelChatReq` 的字段号为 `1`、`2`、`3`，所属 `cmd/cmd_chat.proto` 导入 `define/define_item.proto` 和 `define/define_player.proto`。该样本随现有 FDS 用于验证重构后的源文件渲染。

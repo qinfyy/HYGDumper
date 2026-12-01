@@ -5,8 +5,7 @@ import { ProtobufRenderer } from "../renderers/protobuf.js";
 import { gpbConstant } from "./constant.js";
 import { isMessage, ProtocolCatalog, ProtocolQuery } from "./discovery.js";
 import { ProtoRuntime } from "./runtime.js";
-import { ProtoFile } from "./schema.js";
-import { varint } from "./wire.js";
+import { FileDescriptorSet, ProtoFile } from "./schema.js";
 
 export interface ProtoDumpOptions extends ProtocolQuery {
     output?: string;
@@ -121,11 +120,7 @@ class ProtoDumpSession {
             this.result.files++;
         }
         const set = openOutputFile(root + "\\descriptor_set.pb", "wb");
-        try {
-            for (const file of ordered) {
-                set.write([10, ...varint(file.bytes.length)]);
-                set.write(file.buffer);
-            }
-        } finally { set.close(); }
+        try { for (const chunk of new FileDescriptorSet(ordered).chunks()) set.write(chunk); }
+        finally { set.close(); }
     }
 }
