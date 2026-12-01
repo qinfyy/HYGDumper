@@ -16,7 +16,7 @@ export class FlatBuffersRenderer {
     constructor(private readonly schema: FlatBufferSchema<RecoveredObject>) {}
 
     render(root?: RecoveredObject): { text: string; unresolved: string[] } {
-        const lines = ["// HYG_OS_Windows_1.0.0 FlatBuffers accessor reconstruction"], unresolved: string[] = [];
+        const lines = ["// OSRELWin1.0.0 runtime flatbuffer schema dump", "// Written by Cyt"], unresolved: string[] = [];
         const lowerBounds = this.schema.objects.filter(object => !object.isStruct && object.fieldCount === undefined).length;
         if (lowerBounds) lines.push(`// Tables without a verified declared slot count: ${lowerBounds}. Their exported slot counts are lower bounds.`);
         lines.push("");

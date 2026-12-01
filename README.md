@@ -1,6 +1,6 @@
-# HYG ProtoDumper
+# HYGDumper
 
-目标为《Petit Planet》`HYG_OS_Windows_1.0.0`（Windows x64 / IL2CPP）。
+目标为 《Petit Planet》 `OSRELWin1.0.0`
 
 ```powershell
 npm install
