@@ -48,7 +48,7 @@ export class FlatBufferDumper {
         this.active = true;
         try {
             const { recovery, entries } = withThread(() => ({
-                recovery: new FlatBufferRecovery(),
+                recovery: new FlatBufferRecovery(false),
                 entries: [...flatBufferEntries({ ...options, count: options?.count ?? Number.MAX_SAFE_INTEGER })]
             }));
             if (!entries.length) throw new Error("No matching HYG FlatBuffers objects");

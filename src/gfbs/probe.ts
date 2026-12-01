@@ -1,12 +1,11 @@
 import { addresses, base } from "../il2cpp/addresses.js";
-import { resolveClass } from "../il2cpp/core.js";
 import { ManagedObject } from "../il2cpp/manage/object.js";
 import { ObjectScope, setReference } from "../il2cpp/objects.js";
 import { Il2CppClass } from "../il2cpp/structs/class.js";
 import { Il2CppMethod, Il2CppMethodBinding, ManagedInvokeError } from "../il2cpp/structs/method.js";
 import { FlatBufferKind } from "./discovery.js";
 import { gfbsConstant } from "./constant.js";
-import { bufferReads, BuilderCall, FlatBufferCode } from "./native.js";
+import { BuilderCall, FlatBufferCode } from "./native.js";
 import { BaseType, flatScalarSize } from "./schema.js";
 
 const bufferSize = 512;
@@ -123,8 +122,7 @@ export class FlatBufferProbe {
 
     constructor(private readonly code: FlatBufferCode) {
         try {
-            const byte = resolveClass({ image: "mscorlib.dll", name: "System.Byte" });
-            const sample = this.scope.array(byte, vtablePosition + 4 + maxSlots * 2 + 2 * sampleTailSize);
+            const sample = this.scope.array(code.byte, vtablePosition + 4 + maxSlots * 2 + 2 * sampleTailSize);
             this.sample = new FlatBufferSample(sample.data);
             this.buffer = this.scope.create(code.byteBuffer, [sample.handle, NULL], ["System.Byte[]", gfbsConstant.encryption]);
             this.listen(code.address("offset"), (args, context) => {
@@ -134,16 +132,8 @@ export class FlatBufferProbe {
                 else active.redirected = true;
             });
             this.listen(code.address("startTable"), args => this.active?.counts.push(args[1].toInt32()));
-            for (const [name, type] of Object.entries(bufferReads)) {
-                const method = code.byteBuffer.findMethod(name, { parameterTypes: ["int"], isStatic: false, native: true });
-                if (method?.rva) this.listen(method.body, args => this.active?.reads.push({ type, source: name, position: args[1].toInt32() }), true);
-            }
-            for (const method of code.byteBuffer.methods()) {
-                const name = method.name;
-                if (!method.rva || method.isStatic || method.returnType.name !== "string" ||
-                    !/^GetString/.test(name) || method.parameterCount !== 2 ||
-                    !method.parameters.every(parameter => parameter.type.name === "int")) continue;
-                this.listen(method.body, args => this.active?.reads.push({ type: BaseType.String, source: name, position: args[1].toInt32() }), true);
+            for (const { name, address, type } of code.readers) {
+                this.listen(address, args => this.active?.reads.push({ type, source: name, position: args[1].toInt32() }), true);
             }
             for (const writer of code.writers) {
                 this.listen(writer.address, args => {

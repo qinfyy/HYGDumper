@@ -33,25 +33,35 @@ export interface BuilderCall {
     readonly optional: boolean;
 }
 
+interface BufferRead {
+    readonly name: string;
+    readonly address: NativePointer;
+    readonly type: BaseType;
+}
+
 const builderTypes: Record<string, BaseType> = {
     AddBool: BaseType.Bool, AddSbyte: BaseType.Byte, AddByte: BaseType.UByte, AddShort: BaseType.Short, AddUshort: BaseType.UShort,
     AddInt: BaseType.Int, AddUint: BaseType.UInt, AddLong: BaseType.Long, AddUlong: BaseType.ULong, AddFloat: BaseType.Float,
     AddDouble: BaseType.Double, AddOffset: BaseType.None, AddStruct: BaseType.Obj
 };
 
-export const bufferReads: Record<string, BaseType> = {
+const bufferReads: Record<string, BaseType> = {
     Get: BaseType.UByte, GetSbyte: BaseType.Byte, GetShort: BaseType.Short, GetUshort: BaseType.UShort, GetInt: BaseType.Int,
     GetUint: BaseType.UInt, GetLong: BaseType.Long, GetUlong: BaseType.ULong, GetFloat: BaseType.Float, GetDouble: BaseType.Double
 };
 
 export class FlatBufferCode {
     private readonly imageBase = Memory.alloc(Process.pointerSize);
+    // Resolve executable pages once instead of querying process mappings for each branch target.
+    private readonly executableRanges = target.enumerateRanges("--x").map(range => ({ start: range.base, end: range.base.add(range.size) }));
     private readonly targets: Map<string, NativePointer>;
     private readonly transferSites = new WeakMap<X86Instruction[], Map<string, number[]>>();
     private readonly predecessors = new WeakMap<X86Instruction[], number[][]>();
     private readonly thunkTargets = new Map<string, NativePointer | undefined>();
     readonly builder = resolveClass({ image: gfbsConstant.image, name: gfbsConstant.builder });
     readonly byteBuffer = resolveClass({ image: gfbsConstant.image, name: gfbsConstant.byteBuffer });
+    readonly byte = resolveClass({ image: "mscorlib.dll", name: "System.Byte" });
+    readonly readers: readonly BufferRead[];
     readonly writers: BuilderCall[];
 
     constructor() {
@@ -71,6 +81,19 @@ export class FlatBufferCode {
             if (!method) throw new Error("Missing FlatBuffers helper: " + name);
             return [name, method.body];
         }));
+        const scalars = new Map<string, BufferRead>(), strings: BufferRead[] = [];
+        for (const method of this.byteBuffer.methods()) {
+            const name = method.name, scalar = Object.hasOwn(bufferReads, name);
+            if (!scalar && !name.startsWith("GetString")) continue;
+            if (method.isStatic || !method.rva) continue;
+            if (scalar ? scalars.has(name) || method.parameterCount !== 1 :
+                method.parameterCount !== 2 || method.returnType.name !== "string") continue;
+            if (!method.parameters.every(parameter => parameter.type.name === "int")) continue;
+            const reader = { name, address: method.body, type: scalar ? bufferReads[name] : BaseType.String };
+            if (scalar) scalars.set(name, reader);
+            else strings.push(reader);
+        }
+        this.readers = [...Object.keys(bufferReads).flatMap(name => scalars.get(name) ?? []), ...strings];
         this.writers = [...builder.methods()].flatMap(method => {
             const name = method.name, type = Object.hasOwn(builderTypes, name) ? builderTypes[name] : undefined;
             const count = method.parameterCount;
@@ -224,9 +247,11 @@ export class FlatBufferCode {
         const key = address.toString();
         if (this.thunkTargets.has(key)) return this.thunkTargets.get(key);
         let result: NativePointer | undefined;
-        if (inImage(address, 6) && Process.findRangeByAddress(address)?.protection.includes("x")) {
+        const range = inImage(address, 6) && this.executableRanges.find(range => address.compare(range.start) >= 0 && address.compare(range.end) < 0);
+        if (range) {
             const opcode = address.readU8();
-            if (opcode === 0xe9 || opcode === 0xeb || (opcode === 0xff && address.add(1).readU8() === 0x25)) {
+            const size = opcode === 0xeb ? 2 : opcode === 0xe9 ? 5 : opcode === 0xff ? 6 : 0;
+            if (size && address.add(size).compare(range.end) <= 0 && (opcode !== 0xff || address.add(1).readU8() === 0x25)) {
                 const instruction = Instruction.parse(address) as X86Instruction;
                 if (instruction.mnemonic === "jmp") result = this.transferTarget(instruction);
             }

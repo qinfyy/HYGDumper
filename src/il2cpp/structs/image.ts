@@ -9,13 +9,18 @@ export class Il2CppImage extends NativeStruct {
     get typeCount(): number { return api.il2cpp_image_get_class_count(this.handle).toNumber(); }
 
     classAt(index: number): Il2CppClass {
-        if (!Number.isInteger(index) || index < 0 || index >= this.typeCount) throw new Error("Image class index out of bounds: " + index);
+        return this.readClass(index, this.typeCount);
+    }
+
+    private readClass(index: number, limit: number): Il2CppClass {
+        if (!Number.isInteger(index) || index < 0 || index >= limit) throw new Error("Image class index out of bounds: " + index);
         return new Il2CppClass(api["il2cpp_image_get_class"](this.handle, index));
     }
 
-    *classEntries(offset = 0, count = this.typeCount - offset): Generator<[number, Il2CppClass]> {
-        const end = Math.min(this.typeCount, offset + count);
-        for (let i = offset; i < end; i++) yield [i, this.classAt(i)];
+    *classEntries(offset = 0, count?: number): Generator<[number, Il2CppClass]> {
+        const limit = this.typeCount;
+        const end = count === undefined ? limit : Math.min(limit, offset + count);
+        for (let i = offset; i < end; i++) yield [i, this.readClass(i, limit)];
     }
 
     findClass(name: string): Il2CppClass | undefined {

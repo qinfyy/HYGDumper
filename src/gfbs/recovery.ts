@@ -47,6 +47,8 @@ export class FlatBufferRecovery {
     private readonly namedReferences = new Map<string, Il2CppClass>();
     private trace?: FlatBufferProbe;
 
+    constructor(private readonly traceAllMissing = true) {}
+
     read(klass: Il2CppClass) {
         const root = this.recover(klass);
         return { root, schema: this.schema([root], root.rootReader ? root : undefined) };
@@ -166,8 +168,26 @@ export class FlatBufferRecovery {
             const nativeDefault = scalar && !indexed && !length ? this.code.scalarDefault(instructions, offsets[0], flatTypeName(scalar.type)) : undefined;
             const offsetCaller = instructions[offsets[0]].next;
             const shouldRead = !length && (!indexed || vector);
-            const observation = shouldRead ? sample?.invoke(method, indexed, offsetCaller) : undefined;
-            const readOffsets = [...new Set(observation?.offsets ?? [])];
+            const reference = shouldRead ? this.reference(returned, instructions, vector) : undefined;
+            const nullable = this.nullable(returned) && !!scalar;
+            const type = scalar?.type ?? (reference ? BaseType.Obj :
+                returned.name === "string" && readsString ? BaseType.String : undefined);
+            const readPresent = (id: number) => {
+                if (!sample || type === undefined) return undefined;
+                const inline = reference && flatBufferKind(reference) === "struct";
+                const inlineSize = inline ? this.recover(reference).byteSize : undefined;
+                if (inline && (!inlineSize || inlineSize > 128)) return undefined;
+                if (reference) for (const assign of this.assignMethods(reference)) this.trace?.observeAssign(assign);
+                return sample.invoke(method, indexed, offsetCaller, { id, type, vector, inlineSize });
+            };
+            const needsDefault = scalar && !indexed && !nullable;
+            const early = !this.traceAllMissing && shouldRead && !needsDefault && staticOffset !== undefined &&
+                staticOffset >= 4 && staticOffset <= 65532 && staticOffset % 2 === 0 ? readPresent((staticOffset - 4) / 2) : undefined;
+            const verified = early && type !== undefined && !early.error && !early.redirected && early.offsets.length > 0 &&
+                early.offsets.every(offset => offset === staticOffset) &&
+                early.reads.some(read => read.position === early.position && FlatBufferReader.matches(read, type));
+            const observation = shouldRead && !verified ? sample?.invoke(method, indexed, offsetCaller) : undefined;
+            const readOffsets = [...new Set((verified ? early : observation)?.offsets ?? [])];
             if (!readOffsets.length && observation?.redirected) continue;
             if (readOffsets.length > 1 || (readOffsets.length && staticOffset !== undefined && staticOffset !== readOffsets[0])) {
                 table.unresolved.push("conflicting slot evidence from " + method.name + " (RVA " + method.rva + ")");
@@ -179,21 +199,12 @@ export class FlatBufferRecovery {
             seen.add(id);
             const slot = slots.get(id) ?? [];
             slots.set(id, slot);
-            if (length || (indexed && !vector)) continue;
-            const reference = this.reference(returned, instructions, vector);
-            const nullable = this.nullable(returned) && !!scalar;
-            const type = scalar?.type ?? (reference ? BaseType.Obj :
-                returned.name === "string" && readsString ? BaseType.String : undefined);
-            if (type === undefined) continue;
+            if (!shouldRead || type === undefined) continue;
             const liveDefault = scalar && !indexed && readOffsets.length && observation?.value && !nullable ?
                 readScalar(new Il2CppObject(observation.value).data, scalar.tag) : undefined;
             const value = liveDefault !== undefined ? (Object.is(liveDefault, -0) ? "-0.0" : String(liveDefault)) : nativeDefault;
-            const assign = reference ? this.assignMethods(reference) : [];
-            for (const method of assign) this.trace?.observeAssign(method);
-            const inline = reference && flatBufferKind(reference) === "struct";
-            const inlineSize = inline ? this.recover(reference).byteSize : undefined;
-            const present = readOffsets.length && (!inline || inlineSize && inlineSize <= 128) ?
-                sample?.invoke(method, indexed, offsetCaller, { id, type, vector, inlineSize }) : undefined;
+            const reuseEarly = early && !early.error && !early.redirected && early.offsets.includes(offset) && staticOffset === offset;
+            const present = reuseEarly ? early : readOffsets.length ? readPresent(id) : undefined;
             const reads = present && !present.error && present.offsets.includes(offset) ? present.reads : undefined;
             slot.push({
                 id, offset, name: method.name.replace(/^get_/, ""),
