@@ -1,9 +1,8 @@
 import { api } from "../api.js";
 import { FIELD_ATTRIBUTE_INIT_ONLY, FIELD_ATTRIBUTE_LITERAL, FIELD_ATTRIBUTE_STATIC } from "../constant.js";
 import { NativeStruct } from "../memory.js";
-import { Il2CppType } from "./type.js";
-import { Il2CppClass } from "./class.js";
 import { Il2CppObject } from "./object.js";
+import { Il2CppType } from "./type.js";
 
 export class Il2CppField extends NativeStruct {
     get name(): string { return api.il2cpp_field_get_name(this.handle); }
@@ -20,20 +19,8 @@ export class Il2CppField extends NativeStruct {
     get storage(): string {
         if (this.isLiteral) return "literal";
         if (!this.isStatic) return "instance";
-        return ({ 0: "class-static", 1: "thread-static", 2: "global-static", 4: "indirect-global-static" } as Record<number, string>)[this.storageTag] ?? "unknown-static";
-    }
-
-    address(object: NativePointer, inline = false): NativePointer {
-        if (this.isStatic || this.isLiteral) throw new Error("Not an instance field: " + this.name);
-        const header = Il2CppObject.headerSize, offset = this.offset - (inline ? header : 0);
-        const size = new Il2CppClass(this.parent).instanceSize - (inline ? header : 0);
-        if (offset < (inline ? 0 : header) || offset + this.type.storageSize > size) throw new Error("Invalid instance field bounds: " + this.name);
-        return object.add(offset);
-    }
-
-    setReference(object: NativePointer, value: NativePointer): void {
-        this.address(object);
-        api["il2cpp_field_set_value_object"](object, this.handle, value);
+        // HYG 1.0.0: static field read dispatch at RVA 0xDDC277.
+        return ({ 0: "global-static", 1: "thread-static", 2: "global-static-2", 4: "class-static" } as Record<number, string>)[this.storageTag] ?? "unknown-static";
     }
 
     literalValue(): Il2CppObject {

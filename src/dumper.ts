@@ -62,7 +62,7 @@ async function runDump(options: DumpOptions): Promise<DumpResult> {
     const renderer = new CSharpRenderer();
     send({ event: "dump-start", output });
     try {
-        file.write("// CN 7.2.50 runtime metadata dump\n" + "// Written by Hueby\n\n");
+        file.write("// HYG_OS_Windows_1.0.0 runtime metadata dump\n" + "// Written by Hueby\n\n");
         file.write(renderer.renderHeader(allImages));
         for (const item of selected) {
             const end = Math.min(item.count, offset + (options.count ?? item.count));

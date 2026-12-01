@@ -8,19 +8,21 @@ import { Il2CppObject } from "./object.js";
 export class Il2CppParameter {
     constructor(readonly method: NativePointer, readonly index: number) {}
     get type(): Il2CppType { return new Il2CppType(api["il2cpp_method_get_param"](this.method, this.index)); }
-    get name(): string { return text(api["il2cpp_method_get_param_name"](this.method, this.index)); }
+    // HYG 1.0.0: the slot at 0xE0FDF0 returns a 32-bit value, not a C string.
+    get name(): string { return ""; }
     summary() { return { name: this.name, type: this.type.name, flags: this.type.attributes }; }
 }
 
 export class Il2CppMethod extends NativeStruct {
     get name(): string { return text(api.il2cpp_method_get_name(this.handle)); }
     get klass(): NativePointer { return api.il2cpp_method_get_class(this.handle); }
-    get body(): NativePointer { return this.handle.add(0x10).readPointer(); }
+    // HYG 1.0.0: SetupMethods (0xE3CC0A) stores the entry after the invoker.
+    get body(): NativePointer { return this.handle.add(8).readPointer(); }
     get invoker(): NativePointer { return this.handle.readPointer(); }
-    get flags(): number { return this.handle.add(0x32).readU16(); }
+    get flags(): number { return this.handle.add(0x30).readU16(); }
     get isStatic(): boolean { return (this.flags & METHOD_ATTRIBUTE_STATIC) !== 0; }
-    get implementationFlags(): number { return this.handle.add(0x34).readU16(); }
-    get slot(): number { return this.handle.add(0x30).readU16(); }
+    get implementationFlags(): number { return this.handle.add(0x32).readU16(); }
+    get slot(): number { return this.handle.add(0x34).readU16(); }
     get parameterCount(): number { return api.il2cpp_method_get_param_count(this.handle); }
     get returnType(): Il2CppType { return new Il2CppType(api.il2cpp_method_get_return_type(this.handle)); }
     get rva(): string | null {

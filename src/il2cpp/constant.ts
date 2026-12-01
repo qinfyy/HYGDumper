@@ -77,7 +77,7 @@ export const PARAM_ATTRIBUTE_OUT = 0x0002;
 
 // 由 il2cpp-runtime-metadata.h 的 Il2CppType 位域推导；源码无同名掩码常量。
 // 作用于 num_mods/byref/pinned 所在字节，不能与类型编号 IL2CPP_TYPE_BYREF 混用。
-export const Il2CppTypeBits = { byref: 1 << 5, enumType: 1 } as const; // ABC Il2CppType +0xB / +0xC.
+export const Il2CppTypeBits = { byref: 1 << 5, enumType: 1 } as const; // HYG 1.0.0: Il2CppType +0xB / +0xC, RVAs 0xE103E0 / 0xE8DFC0.
 
 // 由 il2cpp-metadata.h 的 Il2CppTypeDefinition::bitfield 定义推导，位号从 1 开始。
 export const Il2CppTypeDefinitionBits = { valuetype: 1 << 0, enumtype: 1 << 1 } as const;

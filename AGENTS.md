@@ -1,40 +1,40 @@
 # Repository Guidelines
 
-本文件适用于整个仓库。回复和新增文档使用中文；修改前阅读相关模块，保留用户已有改动。当前目标为 **ABC_CN_Windows_0.75.2 / Windows x64 / IL2CPP**。
+本文件适用于整个仓库。回复和新增文档使用中文；修改前阅读相关模块，保留用户已有改动。当前目标为 **HYG_OS_Windows_1.0.0 / Windows x64 / IL2CPP**。
 
 ## 1. 环境与构建
 
 - agent 使用 TypeScript、Frida Gum，依赖为 `@types/frida-gum`、`typescript` 和 `frida-compile`。
 - `tsconfig.json` 是 TypeScript 配置依据：ES2022、ESNext、Bundler、strict。不要通过关闭 strict 或滥用 `any` 绕过类型问题。
-- `npm install` 安装依赖，`npm run build` 通过 `build.js` 编译三个入口到 `dist`；不要直接编辑生成的 JS。
-- `agent.js` 安装 `abc` 和 RPC 接口并自动导出 protobuf，成功后导出 CmdId；`query-agent.js` 只安装接口；`cmdid-agent.js` 只自动导出 CmdId。
+- `npm install` 安装依赖，`npm run build` 通过 `build.js` 编译两个入口到 `dist`。生成的 JS 由构建更新。
+- `agent.js` 安装 `abc` 和 RPC 接口并自动导出 protobuf。`query-agent.js` 只安装接口。
 
 ## 2. 目录与职责
 
 | 路径 | 职责 |
 | --- | --- |
-| `src/index.ts`、`src/query.ts`、`src/cmdid/agent.ts` | agent 入口与导出调度 |
+| `src/index.ts`、`src/query.ts` | agent 入口与导出调度 |
 | `src/agent.ts` | `abc` 和 RPC 接口，线程作用域包装 |
 | `src/il2cpp` | 原生 API、指针解码、元数据、线程、调用与对象生命周期 |
 | `src/il2cpp/structs` | Class、Type、Field、Method、Image 等运行时结构 |
-| `src/gpb` | 消息发现、MergeFrom/WriteTo 恢复、集合、oneof、enum |
-| `src/cmdid` | 读取网络消息注册表，独立导出 CmdId |
+| `src/il2cpp/manage` | 托管对象、集合和反射类型封装 |
+| `src/gpb` | 消息发现、读取并解析 FileDescriptorProto、汇总 FileDescriptorSet |
+| `src/cmdid` | 保留 CmdId 调用接口，报告 HYG 注册表尚未恢复 |
 | `src/renderers` | C# 和 protobuf 文本渲染，不放原生扫描逻辑 |
 | `src/dumper.ts`、`src/io` | C# 批量转储、输出目录和文件读写 |
 | `docs` | 版本分析、符号与结构恢复依据 |
 
 ## 3. 分层与运行时约束
 
-- 入口只调度，不放字段恢复、元数据解码或注册表解析。protobuf 与 CmdId 保持独立；CmdId 写 `CmdIds.txt`，采用 `消息名 = 命令号` 和 `; dump method: ... | RVA: ... | Index: ...` 行尾注释，Index 为注册表原始下标，从 0 开始，不输出 namespace 注释，不修改 schema。
+- 入口只调度。描述符发现、元数据解码和文件渲染各自在所属模块处理。protobuf 与 CmdId 接口保持独立。
 - C# 自动导出块保持注释，它是明确保留的关闭开关，不作为死代码清理；手动 `abc.dump()` 接口仍须可用。
-- 原生地址集中在 `src/il2cpp/addresses.ts`，GPB 与 CmdId 的版本锚点分别放 `src/gpb/constant.ts` 和 `src/cmdid/constant.ts`；结构偏移留在对应结构封装。不要恢复 `api-profile.json` 或混合不同版本的布局。
+- 原生地址集中在 `src/il2cpp/addresses.ts`，GPB 的版本锚点放在 `src/gpb/constant.ts`。结构偏移留在对应封装，使用 HYG 单一版本的布局。
 - libil2cpp 的类型枚举、属性标志和通用位域掩码集中在 `src/il2cpp/constant.ts`，全仓引用具名常量，不直接使用类型编号或属性掩码。头文件已有名称沿用原名；从位域推导的掩码注明结构与依据，不与游戏专属标志、布局偏移或解码密钥混淆。
 - 结构、偏移、密钥与函数语义的改动必须有原生或运行时依据，注释写明版本、相关符号或 RVA。DummyDll 方法体是占位，不能据此判断原生行为，也不能照搬标准 IL2CPP 布局。
 - `withThread` 必须是同步作用域，不能跨 `await`；批量任务逐批进入作用域，只 detach 本次自行 attach 的线程。
 - 托管样本用 `ObjectScope` 和 GC handle 保活并释放；引用字段使用 `setReference`，不能随意用裸 `writePointer` 替代托管引用写入。
 - 字段是否 static/literal 看属性 flags，不看 offset 的 storageTag；方法入口、invoker 和 MethodInfo 不可混用。
-- 消息识别结合基类及自身泛型接口，不能只匹配混淆名或 getter/setter。自动模式 WriteTo 优先，缺失或恢复不完整时使用 MergeFrom 补充；不能要求每个消息同时具有两个有效方法。
-- 继承空壳或声明的 ret 方法不参与字段恢复；声明空方法保留 RVA，缺失方法显示 `-`。oneof 按真实 case、存储与 wire tag 配对，不按声明顺序猜测。
+- 消息识别结合基类及自身实现的 Google.Protobuf 接口。GPB 以运行时 FileDescriptorProto 为依据，字段号、类型、枚举和 oneof 直接取自描述符。
 - CmdId 只读客户端已初始化的网络消息注册表，未初始化时报告未就绪，不主动执行游戏初始化逻辑。
 - 全局接口为 `abc`，RPC 名称和调用方式保持不变，`invoke` 保留位置参数接口。删除成员前用 `rg` 核对入口、RPC 和字符串调用，不仅看静态引用。
 
@@ -54,8 +54,8 @@
 - 修改 TypeScript 后运行 `npx tsc --noEmit` 和 `npm run build`；修改 Python 工具可用 `python -B <脚本名> --help` 核对入口及依赖。
 - 涉及原生行为时使用查询 agent 对少量类探查，记录实际结果；没有运行客户端验证就明确说明，不把构建成功当作恢复成功。
 - 纯文档修改不连接游戏、不触发全量转储。调试注入使用 `--no-auto-reload`，避免编译产物变化引发重复执行。
-- 默认输出位于进程 exe 目录的 `RuntimeDump`，自动创建目录并覆盖文件；局部探查使用另一个输出文件，不覆盖已有全量成果。
-- 未恢复字段保留 `UNRESOLVED`，不凭参考 proto 或字段顺序编造类型、字段号、enum 值或 CmdId；名称保持元数据中的混淆名。
+- 默认 GPB 输出位于进程 exe 目录的 `RuntimeDump/gpb/`，按描述符文件名保留子目录，并写入原始 `descriptor_set.pb`。局部探查默认写 `RuntimeDump/gpb-probe/`。
+- 读取失败的描述符须报告错误。类型、字段号、枚举值和名称以客户端描述符为准，CmdId 仅以已确认的来源为准。
 
 ## 6. 文档与交付
 

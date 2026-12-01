@@ -1,45 +1,49 @@
 export const addresses = {
+    // HYG 1.0.0: API slots are populated by il2cpp_get_api_table (RVA 0xEE8C20).
     apis: {
-        "il2cpp_domain_get": 0x791740,
-        "il2cpp_domain_get_assemblies": 0x7f4630,
-        "il2cpp_assembly_get_image": 0x7f3f90,
-        "il2cpp_image_get_name": 0x7f5bf0,
-        "il2cpp_image_get_class_count": 0x7f5ca0,
-        "il2cpp_image_get_class": 0x7f5cb0,
-        "il2cpp_class_from_type": 0x7f4050,
-        "il2cpp_class_get_name": 0x7f43b0,
-        "il2cpp_class_get_namespace": 0x7f43e0,
-        "il2cpp_class_get_fields": 0x7f4110,
-        "il2cpp_class_get_interfaces": 0x7f41e0,
-        "il2cpp_class_get_methods": 0x7f42d0,
-        "il2cpp_field_get_name": 0x7f4970,
-        "il2cpp_field_get_parent": 0x7f4980,
-        "il2cpp_field_get_offset": 0x7f4990,
-        "il2cpp_field_get_type": 0x7f49a0,
-        "il2cpp_field_get_value_object": 0x7f49f0,
-        "il2cpp_field_set_value_object": 0x7f4a10,
-        "il2cpp_method_get_name": 0x7f4f00,
-        "il2cpp_method_get_return_type": 0x7f4ec0,
-        "il2cpp_method_get_param": 0x7f4f90,
-        "il2cpp_method_get_param_name": 0x7f4fe0,
-        "il2cpp_thread_current": 0x7f5500,
-        "il2cpp_thread_attach": 0x7f5540,
-        "il2cpp_thread_detach": 0x7f5550,
-        "il2cpp_runtime_invoke": 0x7f51f0,
-        "il2cpp::vm::Object::New": 0x7a3b30,
-        "il2cpp_array_new": 0x7eec50,
-        "il2cpp_gchandle_new": 0x7f4e00,
-        "il2cpp_gchandle_free": 0x771580,
-        "il2cpp_string_new_len": 0x7f5450,
-        "il2cpp::vm::Class::FromTypeDefinition": 0x7d03a0
+        "il2cpp_domain_get": 0x26900,
+        "il2cpp_domain_get_assemblies": 0xe0f790,
+        "il2cpp_assembly_get_image": 0xe0f4d0,
+        "il2cpp_image_get_name": 0xe10620,
+        "il2cpp_image_get_class_count": 0xe106f0,
+        "il2cpp_image_get_class": 0xe8d990,
+        "il2cpp_class_from_type": 0xe8c8c0,
+        "il2cpp_class_from_system_type": 0xe89990,
+        "il2cpp_class_get_name": 0xe5a1f0,
+        "il2cpp_class_get_namespace": 0x6cbb0,
+        "il2cpp_class_get_fields": 0xe625c0,
+        "il2cpp_class_get_interfaces": 0xe0f5a0,
+        "il2cpp_class_get_methods": 0xee98f0,
+        "il2cpp_field_get_name": 0xe8c9b0,
+        "il2cpp_field_get_parent": 0xe8dfd0,
+        "il2cpp_field_get_offset": 0xe8dfe0,
+        "il2cpp_field_get_type": 0xe8dff0,
+        "il2cpp_field_get_value_object": 0xe0fa90,
+        "il2cpp_method_get_name": 0x6ccc0,
+        "il2cpp_method_get_return_type": 0x6cc80,
+        "il2cpp_method_get_param": 0xe0fda0,
+        "il2cpp_thread_current": 0xe10010,
+        "il2cpp_thread_attach": 0x40250,
+        "il2cpp_thread_detach": 0x3d3b0,
+        "il2cpp_runtime_invoke": 0xe29dd0,
+        "il2cpp_object_new": 0xe3f1c0,
+        "il2cpp_array_new": 0xe8c8b0,
+        "il2cpp_gchandle_new": 0xe32330,
+        "il2cpp_gchandle_free": 0x6bf20,
+        "il2cpp_string_new_len": 0xe8d960,
+        "il2cpp_type_get_object": 0x6cd20,
+        "il2cpp_type_get_name": 0xe10210,
+        "il2cpp_type_get_class_or_element_class": 0xe8d970,
+        "il2cpp_free": 0xdf4b10,
+        "il2cpp::vm::Class::FromTypeDefinition": 0xb450
     }
 } as const;
 
 export const target = Process.getModuleByName("GameAssembly.dll");
 export const base = target.base;
 
-// ABC_CN_Windows_0.75.2: first type reference and its flags in the native registration table.
-if (Process.platform !== "windows" || Process.arch !== "x64" || target.size !== 0x935d000 ||
-    !base.add(0x157cdb0).readPointer().equals(base.add(0x1ed85c0)) || base.add(0x1ed85c8).readU32() !== 0x001e0000) {
-    throw new Error("GameAssembly.dll does not match ABC_CN_Windows_0.75.2");
+// HYG_OS_Windows_1.0.0: first native type reference and its flags.
+if (Process.platform !== "windows" || Process.arch !== "x64" || target.size !== 0x158a3000 ||
+    !base.add(0x2ed3800).readPointer().equals(base.add(0x4a1d168)) || base.add(0x4a1d170).readU32() !== 0x001e0000) {
+    throw new Error("GameAssembly.dll does not match HYG_OS_Windows_1.0.0");
 }

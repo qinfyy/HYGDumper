@@ -22,9 +22,9 @@ export class Il2CppClass extends NativeStruct {
     get namespace(): string { return api.il2cpp_class_get_namespace(this.handle); }
     get fullName(): string { return this.resolveFullName(0); }
     get image(): Il2CppImage { return new Il2CppImage(api.il2cpp_class_get_image(this.handle)); }
-    get definition(): NativePointer { return this.handle.add(0x10).readPointer(); }
     get type(): Il2CppType { return new Il2CppType(api.il2cpp_class_get_type(this.handle)); }
-    get flags(): number { return this.handle.add(0xf0).readU32(); }
+    // HYG 1.0.0: Class::FromTypeDefinition (0xB450) and GetMethods (0xDAC7D0).
+    get flags(): number { return this.handle.add(0x24).readU32(); }
     get kind(): "class" | "struct" | "enum" | "interface" {
         if (this.flags & TYPE_ATTRIBUTE_INTERFACE) return "interface";
         if (this.type.isEnum) return "enum";
@@ -32,21 +32,18 @@ export class Il2CppClass extends NativeStruct {
             this.type.tag >= Il2CppTypeEnum.IL2CPP_TYPE_BOOLEAN && this.type.tag <= Il2CppTypeEnum.IL2CPP_TYPE_R8) return "struct";
         return "class";
     }
-    get instanceSize(): number { return this.handle.add(0x106).readU16(); }
+    get instanceSize(): number { return this.handle.add(0x1a).readU16(); }
     get isValueType(): boolean { return this.kind === "struct" || this.kind === "enum"; }
-    get staticSize(): number { return this.handle.add(0x116).readU16(); }
-    get fieldCount(): number { return this.handle.add(0x11e).readU16(); }
-    get methodCount(): number { return this.handle.add(0x108).readU16(); }
-    get vtableCount(): number { return this.handle.add(0x10a).readU16(); }
-    get vtableStride(): number { return 16; }
-    get extraVtable(): NativePointer { return this.handle.add(0x128 + this.vtableCount * this.vtableStride); }
-    get genericContainer(): NativePointer { return this.handle.add(0xf8).readPointer(); }
+    get staticSize(): number { return this.handle.add(0x11a).readU16(); }
+    get fieldCount(): number { return this.handle.add(0x116).readU16(); }
+    get methodCount(): number { return this.handle.add(0x112).readU16(); }
+    get genericContainer(): NativePointer { return this.handle.add(0x100).readPointer(); }
     get parent(): Il2CppClass | null {
         const handle = api.il2cpp_class_get_parent(this.handle);
         return handle.isNull() ? null : new Il2CppClass(handle);
     }
     get declaringClass(): Il2CppClass | null {
-        const handle = this.handle.add(0x38).readPointer();
+        const handle = this.handle.add(0xa8).readPointer();
         return handle.isNull() ? null : new Il2CppClass(handle);
     }
 

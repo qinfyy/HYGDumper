@@ -1,61 +1,71 @@
-import { base } from "../il2cpp/addresses.js";
-import { Il2CppMethodBinding } from "../il2cpp/structs/method.js";
+import { Il2CppClass } from "../il2cpp/structs/class.js";
+import { Il2CppArray, checkedLength } from "../il2cpp/structs/array.js";
+import { Il2CppMethod } from "../il2cpp/structs/method.js";
+import { ManagedList } from "../il2cpp/manage/list.js";
+import { callManaged, ManagedObject } from "../il2cpp/manage/object.js";
+import { Il2CppString } from "../il2cpp/structs/string.js";
+import { ObjectScope } from "../il2cpp/objects.js";
 import { gpbConstant } from "./constant.js";
-
-const initializeInput = new NativeFunction(base.add(gpbConstant.native.initializeInput), "void", ["pointer", "pointer"]);
-const spanSize = 0x10, inputSize = 0x80, outputSize = 0x28;
-const inputCapacity = 256, outputCapacity = 65536;
+import { descriptorGetter } from "./discovery.js";
+import { ProtoFile } from "./schema.js";
 
 export class ProtoRuntime {
-    private readonly inputBuffer = Memory.alloc(inputCapacity);
-    private readonly inputSpan = Memory.alloc(spanSize);
-    private readonly input = Memory.alloc(inputSize);
-    private readonly outputBuffer = Memory.alloc(outputCapacity);
-    private readonly output = Memory.alloc(outputSize);
-    private readonly emptyOutput = new ArrayBuffer(outputSize);
-
-    merge(method: Il2CppMethodBinding, message: NativePointer, bytes: number[], inline = false): boolean {
-        if (bytes.length > inputCapacity) throw new Error("Probe exceeds input buffer");
-        if (bytes.length) this.inputBuffer.writeByteArray(bytes);
-        this.inputSpan.writePointer(this.inputBuffer).add(8).writeU32(bytes.length).add(4).writeU32(0);
-        initializeInput(this.inputSpan, this.input);
-        const slot = inline ? message : Memory.alloc(Process.pointerSize).writePointer(message);
-        method.invoke([this.input, slot]);
-        if (!inline && !slot.readPointer().equals(message)) throw new Error("Merge replaced the sample object");
-        // The refill path (0x4E78480) moves consumed bytes to the retired count at EOF.
-        const position = this.input.add(0x10).readS32(), retired = this.input.add(0x20).readS32();
-        return position >= 0 && retired >= 0 && position + retired === bytes.length;
+    private readonly files = new Map<string, ProtoFile>();
+    read(getter: Il2CppMethod): ProtoFile[] {
+        const scope = new ObjectScope();
+        try {
+            const descriptor = callManaged(getter, NULL, [], scope).pointer;
+            if (descriptor.isNull()) throw new Error("Descriptor is null: " + getter.name);
+            const handle = getter.returnType.name === gpbConstant.messageDescriptor ?
+                descriptor.add(gpbConstant.message.file).readPointer() : descriptor;
+            const files = new Map<string, ProtoFile>();
+            this.collect(handle, files, scope);
+            return [...files.values()];
+        } finally { scope.close(); }
     }
 
-    typePrefixed(run: () => boolean): boolean {
-        return this.observeRead([gpbConstant.native.dispatchTypePrefixed], run);
+    probe(klass: Il2CppClass) {
+        const getter = descriptorGetter(klass, gpbConstant.messageDescriptor);
+        if (!getter) throw new Error("Message descriptor getter missing: " + klass.fullName);
+        const scope = new ObjectScope();
+        try {
+            const descriptor = callManaged(getter, NULL, [], scope).pointer;
+            if (descriptor.isNull()) throw new Error("Message descriptor is null: " + klass.fullName);
+            const fullName = new Il2CppString(descriptor.add(gpbConstant.message.fullName).readPointer()).read();
+            const file = this.readFile(descriptor.add(gpbConstant.message.file).readPointer(), scope);
+            const message = file.findMessage(fullName);
+            if (!message) throw new Error("Message not present in descriptor: " + fullName);
+            return { name: fullName, file: file.name, syntax: file.syntax, imports: file.imports,
+                fields: message.fields.map(({ options, ...field }) => ({ ...field, packed: options?.int(2) === 1 })),
+                oneofs: message.oneofs, nested: message.nested.map(type => type.name),
+                enums: message.enums.map(type => ({ name: type.string(1), values: type.nodes(2).map(value =>
+                    ({ name: value.string(1), number: value.int(2) })) })) };
+        } finally { scope.close(); }
     }
 
-    derivedKey(run: () => boolean): boolean {
-        return this.observeRead(gpbConstant.native.readDerivedKeyEntries, run, 0);
+    private readFile(handle: NativePointer, scope: ObjectScope): ProtoFile {
+        if (handle.isNull()) throw new Error("FileDescriptor is null");
+        const key = handle.toString(), cached = this.files.get(key);
+        if (cached) return cached;
+        const bytes = new ManagedObject(scope.root(handle.add(gpbConstant.file.serializedData).readPointer()));
+        const result = bytes.invoke("ToByteArray", [], scope).pointer;
+        if (result.isNull()) throw new Error("ByteString.ToByteArray returned null");
+        const array = new Il2CppArray(result);
+        const size = checkedLength(array.length, gpbConstant.maxDescriptorSize);
+        const file = new ProtoFile(array.readBytes(size));
+        this.files.set(key, file);
+        return file;
     }
 
-    private observeRead(addresses: readonly number[], run: () => boolean, depth?: number): boolean {
-        let dispatched = false;
-        const input = this.input, tid = Process.getCurrentThreadId();
-        const listeners = addresses.map(address => Interceptor.attach(base.add(address), {
-            onEnter(args) {
-                if (this.threadId === tid && args[0].equals(input) && (depth === undefined || input.add(0x24).readS32() === depth)) dispatched = true;
-            }
-        }));
-        try { return run() && dispatched; }
-        finally { listeners.forEach(listener => listener.detach()); }
-    }
-
-    serialize(method: Il2CppMethodBinding, message: NativePointer): number[] {
-        // The flat-span writer throws if exhausted without a backing writer (0x4D48310).
-        this.output.writeByteArray(this.emptyOutput).writePointer(this.outputBuffer).add(8).writeU32(outputCapacity);
-        this.output.add(0x10).writeU32(outputCapacity);
-        method.invoke([this.output, message]);
-        const length = this.output.add(0x14).readS32();
-        if (length < 0 || length > outputCapacity || !this.output.readPointer().equals(this.outputBuffer)) {
-            throw new Error("Invalid protobuf write span");
-        }
-        return length ? Array.from(new Uint8Array(this.outputBuffer.readByteArray(length)!)) : [];
+    private collect(handle: NativePointer, files: Map<string, ProtoFile>, scope: ObjectScope): void {
+        const file = this.readFile(handle, scope);
+        if (files.has(file.name)) return;
+        files.set(file.name, file);
+        if (!file.imports.length) return;
+        const list = new ManagedList(scope.root(handle.add(gpbConstant.file.dependencies).readPointer()));
+        const length = checkedLength(list.count, 4096);
+        for (let i = 0; i < length; i++) this.collect(list.get(i, scope).pointer, files, scope);
+        const missing = file.imports.filter(name => !files.has(name));
+        if (missing.length) throw new Error("Missing imports for " + file.name + ": " + missing.join(", "));
     }
 }

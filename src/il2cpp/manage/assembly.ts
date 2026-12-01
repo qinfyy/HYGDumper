@@ -1,5 +1,4 @@
 import { ObjectScope } from "../objects.js";
-import { addresses } from "../addresses.js";
 import { Il2CppArray } from "../structs/array.js";
 import { ManagedObject } from "./object.js";
 import { ManagedRuntimeType } from "./runtime-type.js";
@@ -8,7 +7,7 @@ import { ManagedRuntimeType } from "./runtime-type.js";
 // System.Reflection.Assembly
 export class ManagedAssembly extends ManagedObject {
     get fullName(): string {
-        const method = this.method("get_FullName", 0, { returnType: "string", rva: addresses.managed["System.Reflection.Assembly::get_FullName"] });
+        const method = this.method("get_FullName", 0, { returnType: "string" });
         const value = this.invoke(method).value;
         if (typeof value !== "string") throw new Error("Assembly.FullName did not return string");
         return value;

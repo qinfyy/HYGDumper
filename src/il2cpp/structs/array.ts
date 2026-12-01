@@ -6,7 +6,7 @@ export function checkedLength(value: number, maximum = Number.MAX_SAFE_INTEGER):
     return value;
 }
 
-// CN 7.2.50: object header + bounds pointer + native-sized length; vector starts at +0x20.
+// HYG 1.0.0: CmdChatReflection::.cctor (0x681A8F0) reads length at +0x18 and data at +0x20.
 export class Il2CppArray extends Il2CppObject {
     get bounds(): NativePointer { return this.handle.add(0x10).readPointer(); }
     get length(): number { return checkedLength(this.handle.add(0x18).readU64().toNumber()); }
@@ -20,7 +20,7 @@ export class Il2CppArray extends Il2CppObject {
     }
 
     readBytes(length = this.length, offset = 0): ArrayBuffer {
-        this.checkBytes(offset, length);
+        this.checkBytes(length, offset);
         if (!length) return new ArrayBuffer(0);
         const bytes = this.data.add(offset).readByteArray(length);
         if (bytes === null) throw new Error("Array byte read returned null");
@@ -29,13 +29,14 @@ export class Il2CppArray extends Il2CppObject {
 
     writeBytes(bytes: number[] | ArrayBuffer, offset = 0): void {
         const length = Array.isArray(bytes) ? bytes.length : bytes.byteLength;
-        this.checkBytes(offset, length);
+        this.checkBytes(length, offset);
         if (length) this.data.add(offset).writeByteArray(bytes);
     }
 
-    private checkBytes(offset: number, length: number): void {
+    private checkBytes(length: number, offset: number): void {
         if (this.elementType.storageSize !== 1) throw new Error("Byte access requires a byte-sized array");
         checkedLength(offset, this.length);
         checkedLength(length, this.length - offset);
     }
+
 }

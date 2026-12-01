@@ -26,7 +26,7 @@ export function images(): Il2CppImage[] {
     return Il2CppDomain.current.images;
 }
 
-export function selectImage(name = "ABC.Common.dll"): Il2CppImage {
+export function selectImage(name = "Assembly-Common.dll"): Il2CppImage {
     const image = Il2CppDomain.current.findImage(name);
     if (!image) throw new Error("Image not found: " + name);
     return image;

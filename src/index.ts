@@ -8,8 +8,5 @@ setImmediate(() => {
     // }
     const { active, result } = abc.gpb.status();
     if (active || result) return;
-    abc.gpb.dump().then(() => {
-        try { abc.cmdid.dump(); }
-        catch (error) { send({ event: "cmdid-error", error: String(error) }); }
-    }).catch(error => send({ event: "proto-error", error: String(error) }));
+    abc.gpb.dump().catch(error => send({ event: "proto-error", error: String(error) }));
 });

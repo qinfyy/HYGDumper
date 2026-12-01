@@ -13,7 +13,7 @@ export class ManagedRuntimeType extends ManagedObject {
     }
 
     get representedClass(): Il2CppClass {
-        const handle = api["il2cpp::vm::Class::FromSystemType"](this.handle);
+        const handle = api["il2cpp_class_from_system_type"](this.handle);
         if (handle.isNull()) throw new Error("Reflection type has no runtime class");
         return new Il2CppClass(handle);
     }

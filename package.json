@@ -1,11 +1,11 @@
 {
-    "name": "ABCDumper",
+    "name": "hyg-proto-dumper",
     "version": "1.0.0",
-    "description": "CNCBWindows0.75.2 IL2CPP metadata agent",
+    "description": "HYG_OS_Windows_1.0.0 IL2CPP protobuf agent",
     "license": "ISC",
     "author": "",
     "type": "commonjs",
-    "main": "agents.js",
+    "main": "dist/agent.js",
     "scripts": {
         "build": "node build.js"
     },

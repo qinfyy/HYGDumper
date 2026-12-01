@@ -1,41 +1,60 @@
-import { ClassQuery, ClassSelector, images, resolveClass, selectImage } from "../il2cpp/core.js";
+import { ClassQuery, images, selectImage } from "../il2cpp/core.js";
+import { TYPE_ATTRIBUTE_ABSTRACT } from "../il2cpp/constant.js";
+import { Il2CppClass } from "../il2cpp/structs/class.js";
+import { Il2CppMethod } from "../il2cpp/structs/method.js";
 import { gpbConstant } from "./constant.js";
-import { ProtoMessageType } from "./message.js";
 
 export interface ProtocolQuery extends ClassQuery {
     allImages?: boolean;
     interface?: string;
 }
 
+export function isMessage(klass: Il2CppClass, wanted?: string): boolean {
+    if (klass.kind !== "class" || klass.flags & TYPE_ATTRIBUTE_ABSTRACT) return false;
+    const interfaces = Array.from(klass.hierarchy()).flatMap(type => type.interfaces);
+    const implementsMessage = interfaces.some(type => {
+        const name = type.klass.fullName;
+        return name === gpbConstant.messageInterface || name === gpbConstant.messageInterface + "\x601";
+    });
+    return implementsMessage && (!wanted || interfaces.some(type => type.name === wanted || type.klass.fullName === wanted));
+}
+
+export function descriptorGetter(klass: Il2CppClass, returnType: string): Il2CppMethod | undefined {
+    return klass.findMethod("get_Descriptor", { isStatic: true, parameterCount: 0, returnType, native: true });
+}
+
+export interface ProtocolClass {
+    klass: Il2CppClass;
+    index: number;
+    getter?: Il2CppMethod;
+}
+
 export class ProtocolCatalog {
-    select(options: ProtocolQuery = {}): ProtoMessageType[] {
-        if (options.count !== undefined && options.count <= 0) return [];
-        if (options.offset !== undefined && options.image === undefined) throw new Error("Specify an image with offset");
-        const result: ProtoMessageType[] = [];
-        const selected = options.image !== undefined ? [selectImage(options.image)] :
-            options.allImages ? images() : gpbConstant.images.map(selectImage);
-        for (const image of selected) {
-            const start = image.typeStart;
-            for (const [index, klass] of image.classEntries(options.offset ?? 0)) {
-                const type = new ProtoMessageType(klass.handle, start + index);
-                if (options.match && !type.fullName.includes(options.match) || !type.isMessage) continue;
-                if (options.interface && !type.interfaces.some(type => type.name === options.interface)) continue;
-                result.push(type);
-                if (options.count !== undefined && result.length >= options.count) return result;
+    select(options: ProtocolQuery, messages: boolean): ProtocolClass[] {
+        const { allImages, image, offset = 0, count, match } = options;
+        if (allImages && image !== undefined) throw new Error("allImages cannot be combined with image");
+        if (!Number.isSafeInteger(offset) || offset < 0 || (offset && image === undefined)) throw new Error("Invalid image offset");
+        if (count !== undefined && (!Number.isSafeInteger(count) || count < 0)) throw new Error("Invalid class count");
+        if (count === 0) return [];
+        const selected = image !== undefined ? [selectImage(image)] : allImages ? images() : gpbConstant.images.map(selectImage);
+        const result: ProtocolClass[] = [];
+        for (const assembly of selected) {
+            const start = assembly.typeStart;
+            for (const [index, klass] of assembly.classEntries(offset)) {
+                if (match && !klass.fullName.includes(match)) continue;
+                if (!messages && (options.interface || !klass.name.endsWith("Reflection"))) {
+                    if ((!match && !options.interface) || !isMessage(klass, options.interface)) continue;
+                    const getter = descriptorGetter(klass, gpbConstant.messageDescriptor);
+                    if (getter) result.push({ klass, index: start + index, getter });
+                } else if (messages) {
+                    if (isMessage(klass, options.interface)) result.push({ klass, index: start + index });
+                } else {
+                    const getter = descriptorGetter(klass, gpbConstant.fileDescriptor);
+                    if (getter) result.push({ klass, index: start + index, getter });
+                }
+                if (result.length === count) return result;
             }
         }
         return result;
-    }
-
-    resolve(selector: ClassSelector | string): ProtoMessageType {
-        const options = typeof selector === "string" ? { name: selector } : selector;
-        if (options.image !== undefined || options.index !== undefined || options.klass !== undefined) {
-            return new ProtoMessageType(resolveClass(options).handle);
-        }
-        const wanted = options.name ?? options.className;
-        if (!wanted) throw new Error("Provide klass, index or class name");
-        const types = this.select({ match: wanted }).filter(type => type.fullName === wanted || type.name === wanted);
-        if (types.length === 1) return types[0];
-        throw new Error(types.length ? "Specify an image for ambiguous codec: " + wanted : "Codec not found: " + wanted);
     }
 }
