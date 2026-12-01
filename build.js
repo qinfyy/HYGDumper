@@ -8,7 +8,8 @@ fs.mkdirSync(outDir, { recursive: true });
 
 const agents = [
     ['src/index.ts', 'agent.js'],
-    ['src/query.ts', 'query-agent.js']
+    ['src/query.ts', 'query-agent.js'],
+    ['src/gfbs/agent.ts', 'gfbs-agent.js']
 ];
 
 for (const [entry, output] of agents) {

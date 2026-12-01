@@ -20,3 +20,15 @@ abc.dump()
 ```
 
 局部 GPB 导出默认写入 `RuntimeDump/gpb-probe/`。`abc.dump()` 手动导出至 `RuntimeDump/dump.cs`。
+
+```powershell
+frida -H 127.0.0.1:27042 -n Gadget --no-auto-reload -l dist/gfbs-agent.js
+```
+
+```javascript
+abc.gfbs.classes({ match: "B7838AE67C33E3BC", count: 1 })
+abc.gfbs.probe("B7838AE67C33E3BC")
+abc.gfbs.dump("B7838AE67C33E3BC")
+```
+
+FlatBuffers 试验导出默认写入 `RuntimeDump/gfbs-probe/`。

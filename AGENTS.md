@@ -6,8 +6,8 @@
 
 - agent 使用 TypeScript、Frida Gum，依赖为 `@types/frida-gum`、`typescript` 和 `frida-compile`。
 - `tsconfig.json` 是 TypeScript 配置依据：ES2022、ESNext、Bundler、strict。不要通过关闭 strict 或滥用 `any` 绕过类型问题。
-- `npm install` 安装依赖，`npm run build` 通过 `build.js` 编译两个入口到 `dist`。生成的 JS 由构建更新。
-- `agent.js` 安装 `abc` 和 RPC 接口并自动导出 protobuf。`query-agent.js` 只安装接口。
+- `npm install` 安装依赖，`npm run build` 通过 `build.js` 编译各 agent 到 `dist`。生成的 JS 由构建更新。
+- `agent.js` 安装 `abc` 和 RPC 接口并自动导出 protobuf。`query-agent.js` 只安装接口。`gfbs-agent.js` 提供独立的 FlatBuffers 探查与试验导出。
 
 ## 2. 目录与职责
 
@@ -19,14 +19,14 @@
 | `src/il2cpp/structs` | Class、Type、Field、Method、Image 等运行时结构 |
 | `src/il2cpp/manage` | 托管对象、集合和反射类型封装 |
 | `src/gpb` | 消息发现、读取并解析 FileDescriptorProto、汇总 FileDescriptorSet |
-| `src/cmdid` | 保留 CmdId 调用接口，报告 HYG 注册表尚未恢复 |
-| `src/renderers` | C# 和 protobuf 文本渲染，不放原生扫描逻辑 |
+| `src/gfbs` | 发现 FlatBuffers 生成类型，从原生访问器恢复可验证的字段与槽位 |
+| `src/renderers` | C#、protobuf 和 FlatBuffers 文本渲染，不放原生扫描逻辑 |
 | `src/dumper.ts`、`src/io` | C# 批量转储、输出目录和文件读写 |
 | `docs` | 版本分析、符号与结构恢复依据 |
 
 ## 3. 分层与运行时约束
 
-- 入口只调度。描述符发现、元数据解码和文件渲染各自在所属模块处理。protobuf 与 CmdId 接口保持独立。
+- 入口只调度。描述符发现、元数据解码和文件渲染各自在所属模块处理。
 - C# 自动导出块保持注释，它是明确保留的关闭开关，不作为死代码清理；手动 `abc.dump()` 接口仍须可用。
 - 原生地址集中在 `src/il2cpp/addresses.ts`，GPB 的版本锚点放在 `src/gpb/constant.ts`。结构偏移留在对应封装，使用 HYG 单一版本的布局。
 - libil2cpp 的类型枚举、属性标志和通用位域掩码集中在 `src/il2cpp/constant.ts`，全仓引用具名常量，不直接使用类型编号或属性掩码。头文件已有名称沿用原名；从位域推导的掩码注明结构与依据，不与游戏专属标志、布局偏移或解码密钥混淆。
@@ -35,7 +35,7 @@
 - 托管样本用 `ObjectScope` 和 GC handle 保活并释放；引用字段使用 `setReference`，不能随意用裸 `writePointer` 替代托管引用写入。
 - 字段是否 static/literal 看属性 flags，不看 offset 的 storageTag；方法入口、invoker 和 MethodInfo 不可混用。
 - 消息识别结合基类及自身实现的 Google.Protobuf 接口。GPB 以运行时 FileDescriptorProto 为依据，字段号、类型、枚举和 oneof 直接取自描述符。
-- CmdId 只读客户端已初始化的网络消息注册表，未初始化时报告未就绪，不主动执行游戏初始化逻辑。
+- CmdId 随 GPB 描述符中的枚举导出。FlatBuffers 按接口、存储类型和原生访问器识别，包括混淆类型。缺失的槽位保留 `UNRESOLVED`，不得重排字段 ID。
 - 全局接口为 `abc`，RPC 名称和调用方式保持不变，`invoke` 保留位置参数接口。删除成员前用 `rg` 核对入口、RPC 和字符串调用，不仅看静态引用。
 
 ## 4. 代码风格与精简
@@ -55,7 +55,8 @@
 - 涉及原生行为时使用查询 agent 对少量类探查，记录实际结果；没有运行客户端验证就明确说明，不把构建成功当作恢复成功。
 - 纯文档修改不连接游戏、不触发全量转储。调试注入使用 `--no-auto-reload`，避免编译产物变化引发重复执行。
 - 默认 GPB 输出位于进程 exe 目录的 `RuntimeDump/gpb/`，按描述符文件名保留子目录，并写入原始 `descriptor_set.pb`。局部探查默认写 `RuntimeDump/gpb-probe/`。
-- 读取失败的描述符须报告错误。类型、字段号、枚举值和名称以客户端描述符为准，CmdId 仅以已确认的来源为准。
+- 读取失败的描述符须报告错误。GPB 类型、字段号、枚举值、名称和 CmdId 以客户端描述符为准。
+- FlatBuffers 试验导出默认写入 `RuntimeDump/gfbs-probe/`。
 
 ## 6. 文档与交付
 

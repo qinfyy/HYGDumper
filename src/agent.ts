@@ -1,4 +1,3 @@
-import { cmdid } from "./cmdid/index.js";
 import { addresses, base } from "./il2cpp/addresses.js";
 import { api } from "./il2cpp/api.js";
 import { assemblies, classes, ClassQuery, ClassSelector, resolveClass } from "./il2cpp/core.js";
@@ -10,7 +9,7 @@ import { cancelDump, dump, dumpStatus, waitDump } from "./dumper.js";
 import { gpb } from "./gpb/index.js";
 
 export const abc = {
-    api, addresses, base, withThread, gpb, cmdid,
+    api, addresses, base, withThread, gpb,
     assemblies: () => withThread(assemblies),
     classes: (options?: ClassQuery) => withThread(() => classes(options)),
     findClass: (options: ClassSelector | string) => withThread(() => resolveClass(options).toString()),
@@ -31,7 +30,6 @@ export function installAgent(): void {
         context: abc.context, assemblies: abc.assemblies, classes: abc.classes, findclass: abc.findClass,
         inspect: abc.inspect, invoke: abc.invoke, dump, waitdump: waitDump, canceldump: cancelDump, dumpstatus: dumpStatus,
         gpbclasses: gpb.classes, gpbinspect: gpb.inspect, gpbprobe: gpb.probe,
-        dumpproto: gpb.dump, protostatus: gpb.status, cancelproto: gpb.cancel, waitproto: gpb.wait,
-        dumpcmdid: cmdid.dump, cmdidprobe: cmdid.probe, cmdidregistries: cmdid.registries
+        dumpproto: gpb.dump, protostatus: gpb.status, cancelproto: gpb.cancel, waitproto: gpb.wait
     };
 }
