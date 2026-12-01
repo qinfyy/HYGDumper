@@ -49,7 +49,7 @@ export class Il2CppMethodBinding {
     private readonly parameters: NativePointer;
     private readonly exception = Memory.alloc(Process.pointerSize);
 
-    constructor(readonly method: Il2CppMethod, readonly object: NativePointer) {
+    constructor(readonly method: Il2CppMethod, readonly object: NativePointer, private readonly invokeRuntime = api.il2cpp_runtime_invoke) {
         this.parameters = method.parameterCount ? Memory.alloc(method.parameterCount * Process.pointerSize) : NULL;
     }
 
@@ -58,7 +58,7 @@ export class Il2CppMethodBinding {
         if (!this.method.rva || this.method.invoker.isNull()) throw new Error("Method has no callable invoker: " + this.method.name);
         args.forEach((arg, i) => this.parameters.add(i * Process.pointerSize).writePointer(arg));
         this.exception.writePointer(NULL);
-        const result = api.il2cpp_runtime_invoke(this.method.handle, this.object, this.parameters, this.exception);
+        const result = this.invokeRuntime(this.method.handle, this.object, this.parameters, this.exception);
         const exception = this.exception.readPointer();
         if (!exception.isNull()) throw new ManagedInvokeError(new Il2CppObject(exception).klass.fullName + " in " + this.method.name);
         return result;

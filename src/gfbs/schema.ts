@@ -85,8 +85,25 @@ export class FlatBufferSchema<T extends FlatObject = FlatObject> {
 
 export function flatTypeName(type: BaseType): string { return BaseType[type].toLowerCase(); }
 
+export function flatScalarSize(type: BaseType): number {
+    switch (type) {
+        case BaseType.Bool: case BaseType.Byte: case BaseType.UByte: return 1;
+        case BaseType.Short: case BaseType.UShort: return 2;
+        case BaseType.Int: case BaseType.UInt: case BaseType.Float: return 4;
+        case BaseType.Long: case BaseType.ULong: case BaseType.Double: return 8;
+        default: return 0;
+    }
+}
+
 export function flatDefault(field: FlatField): string | undefined {
-    if (field.defaultReal !== undefined) return Object.is(field.defaultReal, -0) ? "-0.0" : String(field.defaultReal);
+    if (field.optional && flatScalarSize(field.type.baseType)) return "null";
+    if (field.defaultReal !== undefined) {
+        const value = field.defaultReal;
+        if (Number.isNaN(value)) return "nan";
+        if (value === Infinity) return "inf";
+        if (value === -Infinity) return "-inf";
+        return Object.is(value, -0) ? "-0.0" : String(value);
+    }
     if (field.defaultInteger === undefined) return undefined;
     if (field.type.baseType === BaseType.Bool) return field.defaultInteger ? "true" : "false";
     return field.defaultInteger.toString();

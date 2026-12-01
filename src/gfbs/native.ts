@@ -2,13 +2,10 @@ import { base, target } from "../il2cpp/addresses.js";
 import { resolveClass } from "../il2cpp/core.js";
 import { Il2CppMethod } from "../il2cpp/structs/method.js";
 import { gfbsConstant } from "./constant.js";
+import { BaseType } from "./schema.js";
 
 const lookupFunction = new NativeFunction(Process.getModuleByName("ntdll.dll").getExportByName("RtlLookupFunctionEntry"),
     "pointer", ["pointer", "pointer", "pointer"], { abi: "win64" });
-
-function immediate(operand: X86Operand | undefined): number | undefined {
-    return operand?.type === "imm" ? Number(operand.value.toString()) : undefined;
-}
 
 function directTarget(instruction: X86Instruction): NativePointer | undefined {
     const operand = instruction.operands[0];
@@ -16,30 +13,101 @@ function directTarget(instruction: X86Instruction): NativePointer | undefined {
     return undefined;
 }
 
+function inImage(address: NativePointer, size = 1): boolean {
+    return address.compare(base) >= 0 && address.add(size).compare(base.add(target.size)) <= 0;
+}
+
+const integerRegisters = [
+    ["rax", "eax", "ax", "al", "ah"], ["rcx", "ecx", "cx", "cl", "ch"], ["rdx", "edx", "dx", "dl", "dh"],
+    ["rbx", "ebx", "bx", "bl", "bh"], ["rsp", "esp", "sp", "spl"], ["rbp", "ebp", "bp", "bpl"],
+    ["rsi", "esi", "si", "sil"], ["rdi", "edi", "di", "dil"],
+    ...Array.from({ length: 8 }, (_, index) => [`r${index + 8}`, `r${index + 8}d`, `r${index + 8}w`, `r${index + 8}b`])
+];
+const registerFamilies = new Map(integerRegisters.flatMap(family => family.map(register => [register, family[0]] as const)));
+const volatileRegisters = new Set(["rax", "rcx", "rdx", "r8", "r9", "r10", "r11"]);
+
+export interface BuilderCall {
+    readonly name: string;
+    readonly address: NativePointer;
+    readonly type: BaseType;
+    readonly optional: boolean;
+}
+
+const builderTypes: Record<string, BaseType> = {
+    AddBool: BaseType.Bool, AddSbyte: BaseType.Byte, AddByte: BaseType.UByte, AddShort: BaseType.Short, AddUshort: BaseType.UShort,
+    AddInt: BaseType.Int, AddUint: BaseType.UInt, AddLong: BaseType.Long, AddUlong: BaseType.ULong, AddFloat: BaseType.Float,
+    AddDouble: BaseType.Double, AddOffset: BaseType.None, AddStruct: BaseType.Obj
+};
+
+export const bufferReads: Record<string, BaseType> = {
+    Get: BaseType.UByte, GetSbyte: BaseType.Byte, GetShort: BaseType.Short, GetUshort: BaseType.UShort, GetInt: BaseType.Int,
+    GetUint: BaseType.UInt, GetLong: BaseType.Long, GetUlong: BaseType.ULong, GetFloat: BaseType.Float, GetDouble: BaseType.Double
+};
+
 export class FlatBufferCode {
     private readonly imageBase = Memory.alloc(Process.pointerSize);
     private readonly targets: Map<string, NativePointer>;
+    private readonly transferSites = new WeakMap<X86Instruction[], Map<string, number[]>>();
+    private readonly predecessors = new WeakMap<X86Instruction[], number[][]>();
+    private readonly thunkTargets = new Map<string, NativePointer | undefined>();
+    readonly builder = resolveClass({ image: gfbsConstant.image, name: gfbsConstant.builder });
+    readonly byteBuffer = resolveClass({ image: gfbsConstant.image, name: gfbsConstant.byteBuffer });
+    readonly writers: BuilderCall[];
 
     constructor() {
         const table = resolveClass({ image: gfbsConstant.image, name: gfbsConstant.table });
-        const builder = resolveClass({ image: gfbsConstant.image, name: gfbsConstant.builder });
+        const builder = this.builder;
         const methods: [string, Il2CppMethod | undefined][] = [
             ["offset", table.findMethod("__offset", { isStatic: false, parameterCount: 1, native: true })],
             ["string", table.findMethod("__string", { isStatic: false, parameterCount: 1, native: true })],
             ["vector", table.findMethod("__vector", { isStatic: false, parameterCount: 1, native: true })],
             ["vectorLength", table.findMethod("__vector_len", { isStatic: false, parameterCount: 1, native: true })],
+            ["indirect", table.findMethod("__indirect", { isStatic: false, parameterCount: 1, native: true })],
             ["startTable", builder.findMethod("StartTable", { isStatic: false, parameterCount: 1, native: true })],
+            ["endTable", builder.findMethod("EndTable", { isStatic: false, parameterCount: 0, native: true })],
             ["required", builder.findMethod("Required", { isStatic: false, parameterCount: 2, native: true })]
         ];
         this.targets = new Map(methods.map(([name, method]) => {
             if (!method) throw new Error("Missing FlatBuffers helper: " + name);
             return [name, method.body];
         }));
+        this.writers = [...builder.methods()].flatMap(method => {
+            const name = method.name, type = Object.hasOwn(builderTypes, name) ? builderTypes[name] : undefined;
+            const count = method.parameterCount;
+            if (type === undefined || method.isStatic || !method.rva || (count !== 2 && count !== 3)) return [];
+            const [index, value] = method.parameters;
+            const optional = count === 2 && value.type.name.startsWith("System.Nullable<");
+            return index.type.name === "int" && (count === 3 || optional) ? [{ name, address: method.body, type, optional }] : [];
+        });
+    }
+
+    address(name: string): NativePointer {
+        const address = this.targets.get(name);
+        if (!address) throw new Error("Unknown FlatBuffers helper: " + name);
+        return address;
     }
 
     inspect(method: Il2CppMethod): X86Instruction[] {
-        if (method.rva === null) return [];
-        const body = method.body;
+        return method.rva === null ? [] : this.inspectBody(method.body);
+    }
+
+    externalCounts(methods: Il2CppMethod[]): number[] {
+        const counts: number[] = [];
+        for (const { writer, initializer } of gfbsConstant.externalWriters) {
+            const assign = methods.find(method => !method.isStatic && method.body.equals(base.add(initializer)) &&
+                method.returnType.name === "void" && method.parameterCount === 2 &&
+                method.parameters[0].type.name === "int" && method.parameters[1].type.name === gfbsConstant.buffer);
+            if (!assign) continue;
+            const body = this.inspectBody(base.add(writer));
+            const starts = this.calls(body, "startTable"), ends = this.calls(body, "endTable"), assigns = this.calls(body, assign.body);
+            if (starts.length !== 1 || ends.length !== 1 || assigns.length !== 1 || starts[0] >= ends[0] || ends[0] >= assigns[0]) continue;
+            const count = this.argument(body, starts[0], "edx");
+            if (count !== undefined && count >= 0 && count <= 32765) counts.push(count);
+        }
+        return counts;
+    }
+
+    private inspectBody(body: NativePointer): X86Instruction[] {
         const entry = lookupFunction(body, this.imageBase, NULL);
         const hasBounds = !entry.isNull();
         if (hasBounds && (!this.imageBase.readPointer().equals(base) || entry.readU32() !== body.sub(base).toUInt32())) return [];
@@ -57,22 +125,114 @@ export class FlatBufferCode {
     }
 
     calls(instructions: X86Instruction[], destination: string | NativePointer): number[] {
-        const address = typeof destination === "string" ? this.targets.get(destination) : destination;
-        if (!address) throw new Error("Unknown FlatBuffers helper: " + destination);
-        return instructions.flatMap((instruction, index) =>
-            /^(call|jmp)$/.test(instruction.mnemonic) && directTarget(instruction)?.equals(address) ? [index] : []);
+        const address = typeof destination === "string" ? this.address(destination) : destination;
+        let sites = this.transferSites.get(instructions);
+        if (!sites) {
+            sites = new Map();
+            instructions.forEach((instruction, index) => {
+                if (instruction.mnemonic !== "call" && instruction.mnemonic !== "jmp") return;
+                let target = this.transferTarget(instruction);
+                const visited = new Set<string>();
+                for (let hop = 0; target && hop < 4; hop++) {
+                    const key = target.toString();
+                    if (visited.has(key)) break;
+                    visited.add(key);
+                    const entries = sites!.get(key) ?? [];
+                    entries.push(index);
+                    sites!.set(key, entries);
+                    target = this.thunkTarget(target);
+                }
+            });
+            this.transferSites.set(instructions, sites);
+        }
+        return sites.get(address.toString()) ?? [];
     }
 
     argument(instructions: X86Instruction[], call: number, register: "edx" | "r8d"): number | undefined {
-        for (let index = call - 1; index >= 0 && index >= call - 5; index--) {
-            const instruction = instructions[index], [out, input] = instruction.operands;
-            if (/^(j|call|ret)/.test(instruction.mnemonic)) break;
-            if (out?.type !== "reg" || (out.value !== register && !(register === "r8d" && String(out.value) === "r8w"))) continue;
-            if (instruction.mnemonic === "mov") return immediate(input);
-            if (instruction.mnemonic === "xor" && input?.type === "reg" && input.value === out.value) return 0;
-            break;
+        const value = this.integer(instructions, call, register);
+        return value === undefined ? undefined : Number(BigInt.asIntN(32, value));
+    }
+
+    integer(instructions: X86Instruction[], call: number, register: string): bigint | undefined {
+        const family = registerFamilies.get(register);
+        if (!family) return undefined;
+        const predecessors = this.incoming(instructions);
+        let budget = 64;
+        const before = (index: number, wanted: string): bigint | undefined => {
+            const edges = predecessors[index];
+            if (!edges?.length || edges.length > 4 || index === 0) return undefined;
+            let result: bigint | undefined;
+            for (const edge of edges) {
+                const value = after(edge, wanted);
+                if (value === undefined || (result !== undefined && result !== value)) return undefined;
+                result = value;
+            }
+            return result;
+        };
+        const after = (index: number, wanted: string): bigint | undefined => {
+            if (--budget < 0) return undefined;
+            const instruction = instructions[index], [out, input] = instruction.operands, op = instruction.mnemonic;
+            if (op === "call" && volatileRegisters.has(wanted)) return undefined;
+            if (!instruction.regsAccessed.written.some(register => registerFamilies.get(register) === wanted)) return before(index, wanted);
+            if (out?.type !== "reg" || out.size < 4 || registerFamilies.get(out.value) !== wanted) return undefined;
+            if ((op === "xor" || op === "sub") && input?.type === "reg" && out.value === input.value) return 0n;
+            let value: bigint | undefined;
+            if ((op === "mov" || op === "movabs" || op === "movsxd" || op === "movsx" || op === "movzx") && input) {
+                if (input.type === "imm") value = BigInt(input.value.toString());
+                if (input.type === "reg" && input.size >= 4) {
+                    const source = registerFamilies.get(input.value);
+                    if (source) value = before(index, source);
+                    if (value !== undefined) value = op.startsWith("movs") ? BigInt.asIntN(input.size * 8, value) : BigInt.asUintN(input.size * 8, value);
+                }
+            } else if ((op === "add" || op === "sub") && input?.type === "imm") {
+                const original = before(index, wanted), delta = BigInt(input.value.toString());
+                if (original !== undefined) value = op === "add" ? original + delta : original - delta;
+            }
+            return value === undefined ? undefined : BigInt.asUintN(out.size * 8, value);
+        };
+        return before(call, family);
+    }
+
+    private incoming(instructions: X86Instruction[]): number[][] {
+        let result = this.predecessors.get(instructions);
+        if (result) return result;
+        const edges: number[][] = instructions.map(() => []);
+        const indices = new Map(instructions.map((instruction, index) => [instruction.address.toString(), index]));
+        instructions.forEach((instruction, index) => {
+            const op = instruction.mnemonic;
+            if (!/^(jmp|ret|ud2)/.test(op)) edges[index + 1]?.push(index);
+            if (!op.startsWith("j")) return;
+            const destination = directTarget(instruction)?.toString();
+            const branch = destination === undefined ? undefined : indices.get(destination);
+            if (branch !== undefined && branch !== index + 1) edges[branch].push(index);
+            else if (branch === index + 1 && op === "jmp") edges[branch].push(index);
+        });
+        this.predecessors.set(instructions, edges);
+        return edges;
+    }
+
+    private transferTarget(instruction: X86Instruction): NativePointer | undefined {
+        const direct = directTarget(instruction);
+        if (direct) return direct;
+        const operand = instruction.operands[0];
+        if (operand?.type !== "mem" || operand.value.base !== "rip" || operand.value.index) return undefined;
+        const pointer = instruction.next.add(operand.value.disp);
+        return inImage(pointer, Process.pointerSize) ? pointer.readPointer() : undefined;
+    }
+
+    private thunkTarget(address: NativePointer): NativePointer | undefined {
+        const key = address.toString();
+        if (this.thunkTargets.has(key)) return this.thunkTargets.get(key);
+        let result: NativePointer | undefined;
+        if (inImage(address, 6) && Process.findRangeByAddress(address)?.protection.includes("x")) {
+            const opcode = address.readU8();
+            if (opcode === 0xe9 || opcode === 0xeb || (opcode === 0xff && address.add(1).readU8() === 0x25)) {
+                const instruction = Instruction.parse(address) as X86Instruction;
+                if (instruction.mnemonic === "jmp") result = this.transferTarget(instruction);
+            }
         }
-        return undefined;
+        this.thunkTargets.set(key, result);
+        return result;
     }
 
     scalarDefault(instructions: X86Instruction[], offsetCall: number, type: string): string | undefined {

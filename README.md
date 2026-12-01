@@ -29,6 +29,7 @@ frida -H 127.0.0.1:27042 -n Gadget --no-auto-reload -l dist/gfbs-agent.js
 abc.gfbs.classes({ match: "B7838AE67C33E3BC", count: 1 })
 abc.gfbs.probe("B7838AE67C33E3BC")
 abc.gfbs.dump("B7838AE67C33E3BC")
+abc.gfbs.dumpAll()
 ```
 
-FlatBuffers 试验导出默认写入 `RuntimeDump/gfbs-probe/`。
+FlatBuffers 全量导出默认写入 `RuntimeDump/dump.fbs`，单类型导出默认写入 `RuntimeDump/gfbs-probe/`。

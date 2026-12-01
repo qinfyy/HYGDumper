@@ -56,7 +56,7 @@
 - 纯文档修改不连接游戏、不触发全量转储。调试注入使用 `--no-auto-reload`，避免编译产物变化引发重复执行。
 - 默认 GPB 输出位于进程 exe 目录的 `RuntimeDump/gpb/`，按描述符文件名保留子目录，并写入原始 `descriptor_set.pb`。局部探查默认写 `RuntimeDump/gpb-probe/`。
 - 读取失败的描述符须报告错误。GPB 类型、字段号、枚举值、名称和 CmdId 以客户端描述符为准。
-- FlatBuffers 试验导出默认写入 `RuntimeDump/gfbs-probe/`。
+- FlatBuffers 全量导出默认写入 `RuntimeDump/dump.fbs`，局部探查默认写入 `RuntimeDump/gfbs-probe/`。
 
 ## 6. 文档与交付
 

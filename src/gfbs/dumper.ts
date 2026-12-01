@@ -2,31 +2,78 @@ import { ClassQuery, ClassSelector, resolveClass } from "../il2cpp/core.js";
 import { withThread } from "../il2cpp/thread.js";
 import { openOutputFile } from "../io/file.js";
 import { FlatBuffersRenderer, identifier } from "../renderers/flatbuffers.js";
-import { discover } from "./discovery.js";
-import { FlatBufferRecovery } from "./recovery.js";
+import { discover, flatBufferEntries } from "./discovery.js";
+import { flatObjectName, FlatBufferRecovery, RecoveredObject } from "./recovery.js";
 import { BaseType, flatDefault, flatTypeName } from "./schema.js";
 
+interface FlatBufferDumpOptions extends ClassQuery {
+    output?: string;
+    batchSize?: number;
+}
+
 export class FlatBufferDumper {
+    private active = false;
+
     // RPC exports retain function references without a receiver.
     readonly classes = (options?: ClassQuery | null) => withThread(() => discover(options ?? {}));
     readonly probe = (selector: ClassSelector | string) => withThread(() => {
-        const { isStruct, fields, ...result } = new FlatBufferRecovery().recover(resolveClass(selector));
+        const recovery = new FlatBufferRecovery();
+        const { isStruct, fields, ...result } = recovery.probe(() => recovery.recover(resolveClass(selector)));
         return { ...result, fields: fields.map(field => {
             const { id, name, type, reference, required, accessor, rva } = field, vector = type.baseType === BaseType.Vector;
-            return { id, name, type: reference?.fullName ?? flatTypeName(vector ? type.element : type.baseType),
-                vector, defaultValue: flatDefault(field), required, accessor, rva };
+            const fieldType = field.targetName ?? (reference ? flatObjectName(reference) : field.enumeration?.name);
+            return { id, name, type: fieldType ?? flatTypeName(vector ? type.element : type.baseType), vector, defaultValue: flatDefault(field),
+                required, key: field.key, accessor, rva, offset: field.offset, observed: field.observed, writerObserved: field.writerObserved,
+                payloadObserved: field.payloadObserved, reads: field.reads?.map(read => ({ ...read, type: flatTypeName(read.type) })) };
         }) };
     });
     readonly dump = (selector: ClassSelector | string, output?: string) => {
         const result = withThread(() => {
-            const klass = resolveClass(selector), { root, schema } = new FlatBufferRecovery().read(klass);
+            const klass = resolveClass(selector), recovery = new FlatBufferRecovery();
+            const { root, schema } = recovery.probe(() => recovery.read(klass));
             return { root, name: klass.name, ...new FlatBuffersRenderer(schema).render(root) };
         });
         const path = output ?? Process.mainModule.path.replace(/[^\\/]+$/, "") +
             "RuntimeDump\\gfbs-probe\\" + identifier(result.name) + ".fbs";
-        const file = openOutputFile(path);
-        try { file.write(result.text); }
-        finally { file.close(); }
+        this.write(path, result.text);
         return { output: path, name: result.root.name, unresolved: result.unresolved };
     };
+
+    readonly dumpAll = async (options?: FlatBufferDumpOptions | null) => {
+        if (this.active) throw new Error("A FlatBuffers export is already running");
+        const batchSize = options?.batchSize ?? 32;
+        if (!Number.isSafeInteger(batchSize) || batchSize <= 0) throw new Error("Invalid FlatBuffers batchSize");
+        this.active = true;
+        try {
+            const { recovery, entries } = withThread(() => ({
+                recovery: new FlatBufferRecovery(),
+                entries: [...flatBufferEntries({ ...options, count: options?.count ?? Number.MAX_SAFE_INTEGER })]
+            }));
+            if (!entries.length) throw new Error("No matching HYG FlatBuffers objects");
+            const objects: RecoveredObject[] = [];
+            const failed: { name: string; error: string }[] = [];
+            for (let first = 0; first < entries.length; first += batchSize) {
+                withThread(() => recovery.probe(() => {
+                    for (const { klass } of entries.slice(first, first + batchSize)) {
+                        try { objects.push(recovery.recover(klass)); }
+                        catch (error) { failed.push({ name: klass.fullName, error: String(error) }); }
+                    }
+                }));
+                send({ event: "gfbs-progress", processed: Math.min(first + batchSize, entries.length), total: entries.length });
+                await new Promise<void>(resolve => setTimeout(resolve, 0));
+            }
+            const schema = withThread(() => recovery.probe(() => recovery.schema(objects)));
+            const { text, unresolved } = new FlatBuffersRenderer(schema).render();
+            const output = options?.output ?? Process.mainModule.path.replace(/[^\\/]+$/, "") + "RuntimeDump\\dump.fbs";
+            const errors = failed.map(({ name, error }) => "// UNRESOLVED " + name + ": " + error.replace(/[\r\n]+/g, " "));
+            this.write(output, errors.length ? text + "\n" + errors.join("\n") + "\n" : text);
+            return { output, objects: schema.objects.length, failed, unresolved };
+        } finally { this.active = false; }
+    };
+
+    private write(path: string, text: string): void {
+        const file = openOutputFile(path);
+        try { file.write(text); }
+        finally { file.close(); }
+    }
 }
