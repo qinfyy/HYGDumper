@@ -7,10 +7,11 @@ import { Il2CppObject } from "../il2cpp/structs/object.js";
 import { Il2CppType } from "../il2cpp/structs/type.js";
 import { readScalar } from "../il2cpp/structs/value.js";
 import { flatBufferKind, FlatBufferKind, isHashTable } from "./discovery.js";
-import { gfbsConstant } from "./constant.js";
+import { flatSlotId, gfbsConstant } from "./constant.js";
 import { FlatBufferCode } from "./native.js";
-import { FlatBufferProbe, FlatBufferReader, ReadEvent, WriteEvent } from "./probe.js";
+import { FlatBufferProbe, FlatBufferReader, ReadEvent } from "./probe.js";
 import { BaseType, FlatBufferSchema, FlatEnum, FlatField, FlatObject, flatScalarSize, flatTypeName } from "./schema.js";
+import { FlatBufferWriter, WriteEvent } from "./writer.js";
 
 const scalars: Record<string, BaseType> = {
     bool: BaseType.Bool, sbyte: BaseType.Byte, byte: BaseType.UByte, short: BaseType.Short, ushort: BaseType.UShort,
@@ -41,13 +42,14 @@ export interface RecoveredObject extends FlatObject {
 
 export class FlatBufferRecovery {
     private readonly code = new FlatBufferCode();
+    private readonly writer = new FlatBufferWriter(this.code);
     private readonly assignments = new Map<string, Il2CppMethod[]>();
     private readonly enums = new Map<string, FlatEnum>();
     private readonly objects = new Map<string, RecoveredObject>();
     private readonly namedReferences = new Map<string, Il2CppClass>();
     private trace?: FlatBufferProbe;
 
-    constructor(private readonly traceAllMissing = true) {}
+    constructor(private readonly tracePayload = true) {}
 
     read(klass: Il2CppClass) {
         const root = this.recover(klass);
@@ -81,7 +83,11 @@ export class FlatBufferRecovery {
     probe<T>(work: () => T): T {
         const trace = this.trace = new FlatBufferProbe(this.code);
         try { return work(); }
-        finally { this.trace = undefined; trace.close(); }
+        finally {
+            this.trace = undefined;
+            try { this.writer.close(); }
+            finally { trace.close(); }
+        }
     }
 
     recover(klass: Il2CppClass): RecoveredObject {
@@ -106,48 +112,18 @@ export class FlatBufferRecovery {
     }
 
     private table(table: RecoveredObject, methods: Il2CppMethod[], sample?: FlatBufferReader): void {
-        const slots = new Map<number, RecoveredField[]>(), writers = new Map<number, WriteEvent[]>();
-        const counts = new Set(this.code.externalCounts(methods)), required = new Set<number>(), seen = new Set<number>(), keys = new Set<number>();
+        const { slots: writers, counts, observedCounts, required, unresolved } = this.writer.collect(methods);
+        table.unresolved.push(...unresolved);
+        const slots = new Map<number, RecoveredField[]>(), seen = new Set<number>(), keys = new Set<number>();
         const hashTable = table.name.startsWith("miHoYo.HYG.FB.HashTable");
-        let observedCount: number | undefined;
         for (const method of methods) {
             if (method.isStatic) {
                 if (method.name === "__lookup_by_key") {
                     const body = this.code.inspect(method);
                     for (const call of this.code.calls(body, "offset")) {
-                        const offset = this.code.argument(body, call, "edx");
-                        if (offset !== undefined && offset >= 4 && offset <= 65532 && offset % 2 === 0) keys.add((offset - 4) / 2);
+                        const id = flatSlotId(this.code.argument(body, call, "edx"));
+                        if (id !== undefined) keys.add(id);
                     }
-                }
-                if (!method.parameterCount || method.parameters[0].type.name !== gfbsConstant.builder) continue;
-                const instructions = this.code.inspect(method);
-                const starts = this.code.calls(instructions, "startTable");
-                for (const call of starts) {
-                    const count = this.code.argument(instructions, call, "edx");
-                    if (count !== undefined && count >= 0 && count <= 32765) counts.add(count);
-                }
-                if (starts.length === 1 && method.parameterCount === 1 && method.returnType.name === "void") {
-                    const captured = this.trace?.write(method, true);
-                    if (captured?.counts.length === 1 && !captured.writes.length) {
-                        const count = captured.counts[0];
-                        if (count >= 0 && count <= 32765) { counts.add(count); observedCount = count; }
-                    }
-                }
-                for (const call of this.code.calls(instructions, "required")) {
-                    const offset = this.code.argument(instructions, call, "r8d");
-                    if (offset !== undefined && offset >= 4 && offset <= 65532 && offset % 2 === 0) required.add((offset - 4) / 2);
-                }
-                const calls = this.code.writers.flatMap(writer => this.code.calls(instructions, writer.address).map(call => ({
-                    id: this.code.argument(instructions, call, "edx"), call, writer
-                })));
-                const observed = this.trace && calls.length === 1 && calls[0].id !== undefined && calls[0].id >= 0 && calls[0].id < 256 &&
-                    calls[0].writer.name !== "AddStruct" && calls[0].writer.name !== "AddOffset" ? this.trace.write(method).writes : [];
-                for (const event of observed) this.addWriter(writers, event);
-                for (const { id, call, writer } of calls) {
-                    if (id === undefined || observed.some(event => event.id === id && event.writer === writer)) continue;
-                    const defaultInteger = writer.optional || writer.type === BaseType.Float || writer.type === BaseType.Double ?
-                        undefined : this.code.integer(instructions, call, "r9d");
-                    this.addWriter(writers, { id, writer, defaultInteger, rva: method.rva! });
                 }
                 continue;
             }
@@ -180,22 +156,21 @@ export class FlatBufferRecovery {
                 if (reference) for (const assign of this.assignMethods(reference)) this.trace?.observeAssign(assign);
                 return sample.invoke(method, indexed, offsetCaller, { id, type, vector, inlineSize });
             };
-            const needsDefault = scalar && !indexed && !nullable;
-            const early = !this.traceAllMissing && shouldRead && !needsDefault && staticOffset !== undefined &&
-                staticOffset >= 4 && staticOffset <= 65532 && staticOffset % 2 === 0 ? readPresent((staticOffset - 4) / 2) : undefined;
-            const verified = early && type !== undefined && !early.error && !early.redirected && early.offsets.length > 0 &&
-                early.offsets.every(offset => offset === staticOffset) &&
-                early.reads.some(read => read.position === early.position && FlatBufferReader.matches(read, type));
-            const observation = shouldRead && !verified ? sample?.invoke(method, indexed, offsetCaller) : undefined;
-            const readOffsets = [...new Set((verified ? early : observation)?.offsets ?? [])];
+            const staticId = flatSlotId(staticOffset);
+            const hasWrittenDefault = staticId !== undefined && writers.get(staticId)?.some(event =>
+                event.writer.type === type && (event.defaultInteger !== undefined || event.defaultReal !== undefined));
+            const needsDefault = scalar && !indexed && !nullable && nativeDefault === undefined && !hasWrittenDefault;
+            // 全量导出只在槽位或默认值缺少证据时调用 getter，局部探查还会跟踪载荷读取。
+            const observation = shouldRead && (this.tracePayload || staticId === undefined || needsDefault) ?
+                sample?.invoke(method, indexed, offsetCaller) : undefined;
+            const readOffsets = [...new Set(observation?.offsets ?? [])];
             if (!readOffsets.length && observation?.redirected) continue;
             if (readOffsets.length > 1 || (readOffsets.length && staticOffset !== undefined && staticOffset !== readOffsets[0])) {
                 table.unresolved.push("conflicting slot evidence from " + method.name + " (RVA " + method.rva + ")");
                 continue;
             }
-            const offset = readOffsets[0] ?? staticOffset;
-            if (offset === undefined || offset < 4 || offset > 65532 || offset % 2) continue;
-            const id = (offset - 4) / 2;
+            const offset = readOffsets[0] ?? staticOffset, id = flatSlotId(offset);
+            if (id === undefined || offset === undefined) continue;
             seen.add(id);
             const slot = slots.get(id) ?? [];
             slots.set(id, slot);
@@ -203,8 +178,7 @@ export class FlatBufferRecovery {
             const liveDefault = scalar && !indexed && readOffsets.length && observation?.value && !nullable ?
                 readScalar(new Il2CppObject(observation.value).data, scalar.tag) : undefined;
             const value = liveDefault !== undefined ? (Object.is(liveDefault, -0) ? "-0.0" : String(liveDefault)) : nativeDefault;
-            const reuseEarly = early && !early.error && !early.redirected && early.offsets.includes(offset) && staticOffset === offset;
-            const present = reuseEarly ? early : readOffsets.length ? readPresent(id) : undefined;
+            const present = this.tracePayload && readOffsets.length ? readPresent(id) : undefined;
             const reads = present && !present.error && present.offsets.includes(offset) ? present.reads : undefined;
             slot.push({
                 id, offset, name: method.name.replace(/^get_/, ""),
@@ -214,10 +188,11 @@ export class FlatBufferRecovery {
                 payloadObserved: reads?.some(read => read.position === present?.position && FlatBufferReader.matches(read, type)) || undefined
             });
         }
+        // 最高已知槽位只能给出下界，声明槽数来自可确认的 StartTable 调用。
         const minimum = Math.max(0, ...Array.from([...seen, ...writers.keys(), ...required], id => id + 1));
         const count = counts.size === 1 ? counts.values().next().value : undefined;
         table.fieldCount = count !== undefined && count >= minimum ? count : undefined;
-        table.fieldCountObserved = table.fieldCount !== undefined && table.fieldCount === observedCount || undefined;
+        table.fieldCountObserved = table.fieldCount !== undefined && observedCounts.has(table.fieldCount) || undefined;
         if (table.fieldCount === undefined && (counts.size || minimum === 0)) {
             const candidates = [...counts].sort((a, b) => a - b).join(", ");
             table.unresolved.push(candidates ? `conflicting declared field count (minimum ${minimum}; builder: ${candidates})` :
@@ -243,7 +218,7 @@ export class FlatBufferRecovery {
 
     private hashBucketPair(table: RecoveredObject, method: Il2CppMethod, offset?: number): RecoveredField | undefined {
         if (offset !== 10 || method.name !== "Buckets1" || method.rva !== "0xfa6e790") return undefined;
-        // HYG 1.0.0: Buckets1/2 (0xFA6E790 / 0xFA6EBB0) share slot 3 and read the two 8-byte lanes of a 16-byte element.
+        // HYG 1.0.0 的 Buckets1/2（0xFA6E790 / 0xFA6EBB0）共用槽位 3，分别读取 16 字节元素的前后 8 字节。
         const name = "miHoYo.HYG.FB.HashTable64Bucket";
         if (!this.objects.has(name)) {
             const fields = [0, 8].map((position, id): RecoveredField => ({
@@ -257,13 +232,6 @@ export class FlatBufferRecovery {
             targetName: name, accessor: method.name, rva: method.rva };
     }
 
-    private addWriter(writers: Map<number, WriteEvent[]>, event: WriteEvent): void {
-        if (event.id < 0 || event.id > 32764) return;
-        const list = writers.get(event.id) ?? [];
-        list.push(event);
-        writers.set(event.id, list);
-    }
-
     private combine(id: number, candidates: RecoveredField[], writers: WriteEvent[]): RecoveredField | undefined {
         const vectors = candidates.filter(field => field.type.baseType === BaseType.Vector);
         const fields = vectors.length ? vectors : candidates;
@@ -274,23 +242,41 @@ export class FlatBufferRecovery {
         if (field && fields.some(other => other.type.baseType !== field.type.baseType || other.type.element !== field.type.element ||
             other.reference?.toString() !== field.reference?.toString() || other.targetName !== field.targetName ||
             other.enumeration?.name !== field.enumeration?.name)) return undefined;
-        const type = field?.type.baseType ?? written;
-        if (type === undefined || type === BaseType.None || (!field && type === BaseType.Obj)) return undefined;
+        const hints = writers.flatMap(event => this.offsetField(event) ?? []);
+        const hint = hints[0];
+        if (hint && hints.some(other => other.type !== hint.type || other.reference?.toString() !== hint.reference?.toString())) return undefined;
+        const type = field?.type.baseType ?? hint?.type ?? written;
+        if (type === undefined || type === BaseType.None || (type === BaseType.Obj && !field?.reference && !field?.targetName && !hint?.reference)) return undefined;
         if (written !== undefined && written !== BaseType.None && written !== type) return undefined;
+        if (hint && (hint.type !== type || (field?.reference && field.reference.toString() !== hint.reference?.toString()))) return undefined;
         const optional = field?.optional || writers.some(event => event.writer.optional);
         const defaults = new Set(writers.flatMap(event => !flatScalarSize(type) || event.defaultInteger === undefined ? [] :
             [this.integerDefault(type, event.defaultInteger)]));
         for (const candidate of fields) if (candidate.defaultInteger !== undefined) defaults.add(candidate.defaultInteger);
         if (defaults.size > 1) return undefined;
         const defaultInteger = defaults.values().next().value;
-        const real = fields.find(candidate => candidate.defaultReal !== undefined)?.defaultReal;
-        if (fields.some(candidate => candidate.defaultReal !== undefined && !Object.is(candidate.defaultReal, real))) return undefined;
+        const reals = [...writers, ...fields].flatMap(({ defaultReal }) =>
+            defaultReal === undefined ? [] : [type === BaseType.Float ? Math.fround(defaultReal) : defaultReal]);
+        const real = reals[0];
+        if (reals.some(value => !Object.is(value, real))) return undefined;
         if (flatScalarSize(type) && !optional && defaultInteger === undefined && real === undefined) return undefined;
         const writerObserved = writers.some(event => event.observed) || undefined;
+        const source = writers.find(event => event.argument) ?? writers[0];
         return field ? { ...field, optional: optional || undefined, defaultInteger, defaultReal: real, writerObserved } : {
-            id, offset: 4 + id * 2, name: "field_" + id, type: { baseType: type, element: BaseType.None, index: -1 },
-            defaultInteger, optional: optional || undefined, accessor: writers[0].writer.name, rva: writers[0].rva, writerObserved
+            id, offset: 4 + id * 2, name: source.argument && /^Add[A-Z_]/.test(source.method.name) ? source.method.name.slice(3) : "field_" + id,
+            type: { baseType: type, element: BaseType.None, index: -1 }, reference: hint?.reference, defaultInteger, defaultReal: real,
+            optional: optional || undefined, accessor: source.method.name, rva: source.method.rva!, writerObserved
         };
+    }
+
+    private offsetField(event: WriteEvent): { type: BaseType; reference?: Il2CppClass } | undefined {
+        const { argument, writer } = event;
+        if (writer.type !== BaseType.None && writer.type !== BaseType.Obj) return undefined;
+        if (writer.type === BaseType.None && argument === gfbsConstant.stringOffset) return { type: BaseType.String };
+        if (!argument?.startsWith(gfbsConstant.objectOffset)) return undefined;
+        const reference = this.namedReference(argument.slice(gfbsConstant.objectOffset.length, -1));
+        if (!reference || flatBufferKind(reference) !== (writer.type === BaseType.Obj ? "struct" : "table")) return undefined;
+        return { type: BaseType.Obj, reference };
     }
 
     private inline(object: RecoveredObject, methods: Il2CppMethod[], sample?: FlatBufferReader): void {
@@ -386,7 +372,7 @@ export class FlatBufferRecovery {
         if (this.assignMethods(candidate).some(method => this.code.calls(instructions, method.body).length)) return candidate;
         const indirectRead = this.code.calls(instructions, "indirect").length > 0 ||
             instructions.some(instruction => instruction.mnemonic === "call" && instruction.operands[0]?.type === "mem");
-        // HYG hash readers initialize the two-word Table value inline after the indirect buffer read.
+        // HYG 的哈希表访问器在间接读取后内联初始化 Table 的两个成员。
         if (hash && indirectRead) return candidate;
         if (vector && indirectRead && this.code.calls(instructions, "offset").length === 1 &&
             (type.name === candidate.type.name || nullable)) return candidate;

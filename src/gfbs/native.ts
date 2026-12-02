@@ -1,11 +1,13 @@
-import { base, target } from "../il2cpp/addresses.js";
+import { addresses, base, target } from "../il2cpp/addresses.js";
 import { resolveClass } from "../il2cpp/core.js";
 import { Il2CppMethod } from "../il2cpp/structs/method.js";
-import { gfbsConstant } from "./constant.js";
+import { gfbsConstant, maxTableSlots } from "./constant.js";
 import { BaseType } from "./schema.js";
 
 const lookupFunction = new NativeFunction(Process.getModuleByName("ntdll.dll").getExportByName("RtlLookupFunctionEntry"),
     "pointer", ["pointer", "pointer", "pointer"], { abi: "win64" });
+export const invokeProbe = new NativeFunction(base.add(addresses.apis.il2cpp_runtime_invoke),
+    "pointer", ["pointer", "pointer", "pointer", "pointer"], { abi: "win64", scheduling: "cooperative" });
 
 function directTarget(instruction: X86Instruction): NativePointer | undefined {
     const operand = instruction.operands[0];
@@ -31,6 +33,7 @@ export interface BuilderCall {
     readonly address: NativePointer;
     readonly type: BaseType;
     readonly optional: boolean;
+    readonly realDefault?: "float" | "double";
 }
 
 interface BufferRead {
@@ -75,6 +78,8 @@ export class FlatBufferCode {
             ["indirect", table.findMethod("__indirect", { isStatic: false, parameterCount: 1, native: true })],
             ["startTable", builder.findMethod("StartTable", { isStatic: false, parameterCount: 1, native: true })],
             ["endTable", builder.findMethod("EndTable", { isStatic: false, parameterCount: 0, native: true })],
+            ["writeOffset", builder.findMethod("AddOffset", { isStatic: false, parameterCount: 1, native: true })],
+            ["slot", builder.findMethod("Slot", { isStatic: false, parameterCount: 1, native: true })],
             ["required", builder.findMethod("Required", { isStatic: false, parameterCount: 2, native: true })]
         ];
         this.targets = new Map(methods.map(([name, method]) => {
@@ -98,9 +103,11 @@ export class FlatBufferCode {
             const name = method.name, type = Object.hasOwn(builderTypes, name) ? builderTypes[name] : undefined;
             const count = method.parameterCount;
             if (type === undefined || method.isStatic || !method.rva || (count !== 2 && count !== 3)) return [];
-            const [index, value] = method.parameters;
+            const [index, value, fallback] = method.parameters;
             const optional = count === 2 && value.type.name.startsWith("System.Nullable<");
-            return index.type.name === "int" && (count === 3 || optional) ? [{ name, address: method.body, type, optional }] : [];
+            const defaultType = fallback?.type.name;
+            const realDefault = defaultType === "float" || defaultType === "double" ? defaultType : undefined;
+            return index.type.name === "int" && (count === 3 || optional) ? [{ name, address: method.body, type, optional, realDefault }] : [];
         });
     }
 
@@ -125,7 +132,7 @@ export class FlatBufferCode {
             const starts = this.calls(body, "startTable"), ends = this.calls(body, "endTable"), assigns = this.calls(body, assign.body);
             if (starts.length !== 1 || ends.length !== 1 || assigns.length !== 1 || starts[0] >= ends[0] || ends[0] >= assigns[0]) continue;
             const count = this.argument(body, starts[0], "edx");
-            if (count !== undefined && count >= 0 && count <= 32765) counts.push(count);
+            if (count !== undefined && count >= 0 && count <= maxTableSlots) counts.push(count);
         }
         return counts;
     }
@@ -174,6 +181,25 @@ export class FlatBufferCode {
     argument(instructions: X86Instruction[], call: number, register: "edx" | "r8d"): number | undefined {
         const value = this.integer(instructions, call, register);
         return value === undefined ? undefined : Number(BigInt.asIntN(32, value));
+    }
+
+    real(instructions: X86Instruction[], call: number, type: "float" | "double"): number | undefined {
+        const register = "xmm3", predecessors = this.incoming(instructions);
+        for (let step = 0, index = call; step < 32; step++) {
+            const edges = predecessors[index];
+            if (edges.length !== 1 || edges[0] >= index) break;
+            index = edges[0];
+            const instruction = instructions[index], [out, input] = instruction.operands;
+            if (instruction.mnemonic === "call") break;
+            if (!instruction.regsAccessed.written.some(value => String(value) === register)) continue;
+            if (out?.type !== "reg" || String(out.value) !== register) break;
+            if (/^xor(ps|pd)$/.test(instruction.mnemonic) && input?.type === "reg" && String(input.value) === register) return 0;
+            if (instruction.mnemonic !== (type === "float" ? "movss" : "movsd") || input?.type !== "mem" || input.value.base !== "rip") break;
+            const address = instruction.next.add(input.value.disp);
+            if (inImage(address, type === "float" ? 4 : 8)) return type === "float" ? address.readFloat() : address.readDouble();
+            break;
+        }
+        return undefined;
     }
 
     integer(instructions: X86Instruction[], call: number, register: string): bigint | undefined {

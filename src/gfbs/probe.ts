@@ -1,20 +1,14 @@
-import { addresses, base } from "../il2cpp/addresses.js";
-import { ManagedObject } from "../il2cpp/manage/object.js";
 import { ObjectScope, setReference } from "../il2cpp/objects.js";
 import { Il2CppClass } from "../il2cpp/structs/class.js";
 import { Il2CppMethod, Il2CppMethodBinding, ManagedInvokeError } from "../il2cpp/structs/method.js";
+import { Il2CppObject } from "../il2cpp/structs/object.js";
 import { FlatBufferKind } from "./discovery.js";
-import { gfbsConstant } from "./constant.js";
-import { BuilderCall, FlatBufferCode } from "./native.js";
+import { gfbsConstant, maxTableSlots } from "./constant.js";
+import { FlatBufferCode, invokeProbe } from "./native.js";
 import { BaseType, flatScalarSize } from "./schema.js";
 
-const bufferSize = 512;
 const structPosition = 64, vtablePosition = 4;
-const maxSlots = 32765, sampleTailSize = 256;
-const writerSlots = 256;
-const invokeRuntime = new NativeFunction(base.add(addresses.apis.il2cpp_runtime_invoke),
-    "pointer", ["pointer", "pointer", "pointer", "pointer"], { abi: "win64", scheduling: "cooperative" });
-const scalarArgument = /^(bool|s?byte|u?short|u?int|u?long|float|double)$/;
+const sampleTailSize = 256;
 
 export interface ReadEvent { readonly position: number; readonly type: BaseType; readonly source: string }
 export interface ReadShape {
@@ -23,14 +17,6 @@ export interface ReadShape {
     readonly vector: boolean;
     readonly inlineSize?: number;
 }
-export interface WriteEvent {
-    readonly id: number;
-    readonly writer: BuilderCall;
-    readonly defaultInteger?: bigint;
-    readonly rva: string;
-    readonly observed?: boolean;
-}
-
 export interface ReadSample {
     readonly offsets: number[];
     readonly reads: ReadEvent[];
@@ -43,13 +29,10 @@ export interface ReadSample {
 interface Capture {
     readonly thread: number;
     readonly receiver: NativePointer;
-    readonly rva: string;
     offsetCaller?: NativePointer;
     redirected: boolean;
     readonly offsets: number[];
     readonly reads: ReadEvent[];
-    readonly writes: WriteEvent[];
-    readonly counts: number[];
 }
 
 class FlatBufferSample {
@@ -118,11 +101,10 @@ export class FlatBufferProbe {
     private readonly sample: FlatBufferSample;
     private readonly arguments = Memory.alloc(8).writeU64(0);
     private active?: Capture;
-    private writer?: ManagedObject;
 
-    constructor(private readonly code: FlatBufferCode) {
+    constructor(code: FlatBufferCode) {
         try {
-            const sample = this.scope.array(code.byte, vtablePosition + 4 + maxSlots * 2 + 2 * sampleTailSize);
+            const sample = this.scope.array(code.byte, vtablePosition + 4 + maxTableSlots * 2 + 2 * sampleTailSize);
             this.sample = new FlatBufferSample(sample.data);
             this.buffer = this.scope.create(code.byteBuffer, [sample.handle, NULL], ["System.Byte[]", gfbsConstant.encryption]);
             this.listen(code.address("offset"), (args, context) => {
@@ -131,17 +113,8 @@ export class FlatBufferProbe {
                 if (active.offsetCaller?.equals(context.returnAddress)) active.offsets.push(args[1].toInt32());
                 else active.redirected = true;
             });
-            this.listen(code.address("startTable"), args => this.active?.counts.push(args[1].toInt32()));
             for (const { name, address, type } of code.readers) {
                 this.listen(address, args => this.active?.reads.push({ type, source: name, position: args[1].toInt32() }), true);
-            }
-            for (const writer of code.writers) {
-                this.listen(writer.address, args => {
-                    const value = writer.optional || writer.type === BaseType.Float || writer.type === BaseType.Double ?
-                        undefined : BigInt(args[3].toString());
-                    const active = this.active;
-                    if (active) active.writes.push({ id: args[1].toInt32(), writer, defaultInteger: value, rva: active.rva, observed: true });
-                });
             }
             Interceptor.flush();
         } catch (error) {
@@ -169,22 +142,25 @@ export class FlatBufferProbe {
     read(klass: Il2CppClass, layout: FlatBufferKind, work: (sample: FlatBufferReader) => void): void {
         const scope = new ObjectScope();
         try {
-            const field = [...klass.fields()].find(item => !item.isStatic && !item.isLiteral &&
-                item.type.name === (layout === "table" ? gfbsConstant.table : gfbsConstant.struct));
-            if (!field) throw new Error("Missing FlatBuffers storage: " + klass.fullName);
-            // HYG 1.0.0: Table::__offset (0xD9A6310) and Struct::.ctor (0xD9A5A40) use { position, buffer }.
-            const object = scope.allocate(klass), storage = object.handle.add(field.offset);
-            setReference(storage.add(Process.pointerSize), this.buffer);
+            let object: Il2CppObject | undefined, storage: NativePointer = NULL;
             work(new FlatBufferReader((method, indexed, offsetCaller, shape) => {
-                if (shape && (shape.id < 0 || shape.id >= maxSlots || (shape.inlineSize ?? 0) > 128)) {
+                if (shape && (shape.id < 0 || shape.id >= maxTableSlots || (shape.inlineSize ?? 0) > 128)) {
                     throw new Error("Invalid FlatBuffers sample shape");
+                }
+                if (!object) {
+                    const storageType = layout === "table" ? gfbsConstant.table : gfbsConstant.struct;
+                    const field = [...klass.fields()].find(item => !item.isStatic && !item.isLiteral && item.type.name === storageType);
+                    if (!field) throw new Error("Missing FlatBuffers storage: " + klass.fullName);
+                    object = scope.allocate(klass);
+                    storage = object.handle.add(field.offset);
+                    // HYG 1.0.0: Table::__offset (0xD9A6310) and Struct::.ctor (0xD9A5A40) use { position, buffer }.
+                    setReference(storage.add(Process.pointerSize), this.buffer);
                 }
                 const payload = layout === "table" ? this.sample.table(shape) : undefined;
                 storage.writeS32(payload?.table ?? this.sample.inline());
-                this.active = this.capture(storage, method);
-                this.active.offsetCaller = offsetCaller;
+                this.active = { receiver: storage, thread: Process.getCurrentThreadId(), offsetCaller, redirected: false, offsets: [], reads: [] };
                 try {
-                    const value = new Il2CppMethodBinding(method, object.data, invokeRuntime).invoke(indexed ? [this.arguments] : []);
+                    const value = new Il2CppMethodBinding(method, object.data, invokeProbe).invoke(indexed ? [this.arguments] : []);
                     const scopeValue = shape || value.isNull() ? undefined : scope.root(value);
                     return { offsets: this.active.offsets, reads: this.active.reads, redirected: this.active.redirected, value: scopeValue, position: payload?.value };
                 } catch (error) {
@@ -196,34 +172,11 @@ export class FlatBufferProbe {
         } finally { scope.close(); }
     }
 
-    write(method: Il2CppMethod, start = false): { writes: WriteEvent[]; counts: number[] } {
-        const params = method.parameters.slice(1);
-        if (method.returnType.name !== "void" || (start ? params.length !== 0 :
-            params.length !== 1 || !scalarArgument.test(params[0].type.name))) return { writes: [], counts: [] };
-        const builder = this.writer ??= new ManagedObject(this.scope.create(this.code.builder,
-            [{ type: "int", value: bufferSize }, NULL], ["int", gfbsConstant.encryption]));
-        // The writer owns its buffer so resetting it cannot change the read sample.
-        builder.invoke("Clear");
-        if (!start) builder.invoke("StartTable", [{ type: "int", value: writerSlots }]);
-        this.active = this.capture(builder.handle, method);
-        try {
-            new Il2CppMethodBinding(method, NULL, invokeRuntime).invoke(start ? [builder.handle] : [builder.handle, this.arguments]);
-            return this.active;
-        } catch (error) {
-            if (!(error instanceof ManagedInvokeError) && String(error) !== "Error: system error") throw error;
-            return { writes: this.active.writes, counts: [] };
-        } finally { this.active = undefined; }
-    }
-
     close(): void {
         try {
             for (const listener of this.listeners.splice(0)) listener.detach();
             Interceptor.flush();
         } finally { this.scope.close(); }
-    }
-
-    private capture(receiver: NativePointer, method: Il2CppMethod): Capture {
-        return { receiver, thread: Process.getCurrentThreadId(), rva: method.rva!, redirected: false, offsets: [], reads: [], writes: [], counts: [] };
     }
 
     private listen(address: NativePointer, record: (args: InvocationArguments, context: InvocationContext) => void, buffer = false): void {

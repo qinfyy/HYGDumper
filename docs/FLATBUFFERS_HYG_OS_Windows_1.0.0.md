@@ -4,13 +4,15 @@ Windows x64 客户端加载了 `FlatBuffers.dll`。`Assembly-Common.dll` 的具�
 
 混淆表 `B7838AE67C33E3BC` 的原生访问器 `F3FCD4FA97837387`（RVA `0x7FA93C0`）和 `BAEB6F642CC908CA`（RVA `0x7FA91C0`）调用 `Table::__offset(int)`（RVA `0xD9A6310`）。实参分别是 `4` 和 `6`，计算 `(offset - 4) / 2` 得到字段 ID `0` 和 `1`。两个字段缺失时都返回 `0`。生成写侧 RVA `0x7FA8FB0` 和 `0x7FA9070` 分别向 `FlatBufferBuilder.AddInt`（RVA `0xD9B0630`）提供相同的字段 ID 和默认值。属性访问器的运行时名称是哈希，仍保有 `SpecialName` 标志。输出保留这些运行时名称。
 
-## 读写探测
+## Builder 写入探测
 
-探测器构造独立的 `ByteBuffer` 和 `FlatBufferBuilder`。先用空 vtable 通过 IL2CPP 反射调用访问器，记录 `Table::__offset(int)` 实参和字段缺失时的返回值。再只填入已确认的槽位，按字段形状构造标量、字符串、单元素向量、内联 struct 或子表，以索引 `0` 调用向量访问器。Hook 记录 `ByteBuffer.Get*` 的方法名、绝对位置和读取类型，`gfbs.probe` 以 `reads` 返回完整轨迹，以 `payloadObserved` 标记在预期位置命中数据读取或生成初始化方法的字段。
+写侧按元数据签名和原生被调函数筛选生成的 `StartTable` 和单字段 `Add*` 包装器，再用独立的 `FlatBufferBuilder` 逐个调用。Hook 按线程和 Builder 实例筛选，记录声明槽数、槽位、标量类型与默认值。Win64 的第四个浮点实参在 `XMM3`，HYG 的 `AddFloat`（RVA `0xD9B07D0`）使用 `double` 默认值。反汇编补充未直接调用的 `Create*` 方法、`Required` 和未命中的写入。常量回溯要求控制流前驱上的取值一致。
 
-全量导出对无需读取缺省值、且槽位已经由反汇编定位的访问器优先使用填值样本。只有轨迹同时确认槽位、数据位置和类型时，才省去空 vtable 调用。
+`A6021BFF1CC25DAD.EACD5BC0B0209F04`（RVA `0x636D3A0`）和 `A79EEEA42E0606DF.F14C6FF30E987DCC`（RVA `0x73B2D50`）把三参数写入内联成 `AddOffset(int)`（RVA `0xD9AFC10`）和 `Slot(int)`（RVA `0xD9ACF10`）。探测先在同一个 Builder 中构造空字符串、空向量或空子表，再传入它返回的偏移。运行时分别命中槽位 `2` 和 `0`。第二个托管参数区分 `StringOffset`、`VectorOffset` 和 `Offset<T>`。向量元素类型仍需访问器证据。
 
-在签名及槽位范围已确认的标量写入方法上，Hook 隔离 Builder 的 `Add*` 调用，读取字段 ID 和整数默认值。对只接收 Builder 的生成入口同时捕获 `StartTable` 实参。Hook 按线程、样本对象及槽位查询的返回地址筛选，每批结束后释放。反汇编识别直接调用、RIP 相对间接调用和纯跳转转发，并沿函数内前驱回溯寄存器常量。分支上的常量须一致，回溯遇到可能改写目标寄存器的指令时放弃推断。
+## 访问器回退
+
+全量导出优先合并写侧记录、托管类型与访问器反汇编，槽位或默认值证据不足时才用空 vtable 调用 getter。内联 struct 保留位置探测。局部 `gfbs.probe` 也构造单字段样本，并通过 `reads` 和 `payloadObserved` 返回实际载荷读取轨迹。写侧与读侧分别持有托管样本和 Hook，在每批结束后释放。
 
 具名样本 `BMobilePhoneCfgTable.Rows`（RVA `0x7F10770`）读取槽位 `0`，按索引步长和返回类型恢复为表向量。`BMobilePhoneCfg.get_textid_name`（RVA `0x7F78FC0`）在 vtable 偏移 `6` 处调用混淆类型 `EEF2130EE90ED77F` 的初始化方法（RVA `0x709FC60`）。内联 struct 样本 Hook 具体的 `ByteBuffer.Get*` 或嵌套 struct 初始化方法，以缓冲区读取位置恢复字段偏移，并按对齐计算尺寸。`Header.get_version`（RVA `0x7F4D5F0`）引用偏移 `4`、宽度 `16` 的版本 struct。
 
