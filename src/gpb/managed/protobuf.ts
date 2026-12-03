@@ -1,8 +1,8 @@
-import { ObjectScope } from "../objects.js";
-import { Il2CppArray, checkedLength } from "../structs/array.js";
-import { Il2CppObject } from "../structs/object.js";
-import { ManagedList } from "./list.js";
-import { ManagedObject } from "./object.js";
+import { ManagedList } from "../../il2cpp/manage/list.js";
+import { ManagedObject } from "../../il2cpp/manage/object.js";
+import { ObjectScope } from "../../il2cpp/objects.js";
+import { Il2CppArray, checkedLength } from "../../il2cpp/structs/array.js";
+import { Il2CppObject } from "../../il2cpp/structs/object.js";
 
 // Google.Protobuf.ByteString
 export class ManagedByteString extends ManagedObject {
@@ -14,11 +14,15 @@ export class ManagedByteString extends ManagedObject {
     }
 }
 
-// Generated Google.Protobuf IMessage properties and RepeatedField<T>.
+// 生成的 Google.Protobuf IMessage 属性与 RepeatedField<T> 访问封装。
 export class ManagedProto extends ManagedObject {
-    constructor(handle: NativePointer, readonly scope: ObjectScope) { super(handle); }
+    constructor(handle: NativePointer, readonly scope: ObjectScope) {
+        super(handle);
+    }
 
-    has(property: string): boolean { return this.bool("Has" + property); }
+    has(property: string): boolean {
+        return this.bool("Has" + property);
+    }
 
     text(property: string): string {
         const value = this.invoke("get_" + property).value;
@@ -36,13 +40,19 @@ export class ManagedProto extends ManagedObject {
         const method = this.method("get_" + property);
         const { pointer, value } = this.invoke(method);
         if (typeof value === "number") return value;
-        if (method.returnType.isEnum && !pointer.isNull()) return new Il2CppObject(pointer).data.readS32();
+        if (method.returnType.isEnum && !pointer.isNull()) {
+            return new Il2CppObject(pointer).data.readS32();
+        }
         throw this.invalid(property);
     }
 
-    integer64(property: string): bigint { return BigInt(this.text(property)); }
+    integer64(property: string): bigint {
+        return BigInt(this.text(property));
+    }
 
-    ref(property: string): NativePointer { return this.invoke("get_" + property, [], this.scope).pointer; }
+    ref(property: string): NativePointer {
+        return this.invoke("get_" + property, [], this.scope).pointer;
+    }
 
     bytes(property: string, limit: number): ArrayBuffer {
         const pointer = this.ref(property);
@@ -86,5 +96,7 @@ export class ManagedProto extends ManagedObject {
         return Array.from({ length: list.count }, (_, index) => read(list, index));
     }
 
-    private invalid(property: string): Error { return new Error("Invalid " + this.klass.fullName + "." + property); }
+    private invalid(property: string): Error {
+        return new Error("Invalid " + this.klass.fullName + "." + property);
+    }
 }

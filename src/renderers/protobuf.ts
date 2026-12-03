@@ -1,5 +1,5 @@
-import { FieldLabel, FieldType, ProtoEnum, ProtoField, ProtoFile, ProtoMessage, ProtoOptionEnum,
-    ProtoOptions, ProtoRange, ProtoService, UninterpretedOption } from "../gpb/schema.js";
+import { ProtoOptionEnum, ProtoOptions, UninterpretedOption } from "../gpb/options.js";
+import { FieldLabel, FieldType, ProtoEnum, ProtoField, ProtoFile, ProtoMessage, ProtoRange, ProtoService } from "../gpb/schema.js";
 
 const labels = { [FieldLabel.LABEL_OPTIONAL]: "optional", [FieldLabel.LABEL_REQUIRED]: "required", [FieldLabel.LABEL_REPEATED]: "repeated" };
 const quote = (value: string) => JSON.stringify(value).replace(/\\u00([0-1][0-9a-f])/g, "\\x$1");
@@ -19,7 +19,7 @@ export class ProtobufRenderer {
 
     private scope(file: ProtoFile): string { return file.packageName ? "." + file.packageName : ""; }
 
-    private indexMessages(messages: ProtoMessage[], scope: string): void {
+    private indexMessages(messages: readonly ProtoMessage[], scope: string): void {
         for (const message of messages) {
             const name = qualify(scope, message.name);
             this.messages.set(name, message);
@@ -27,7 +27,7 @@ export class ProtobufRenderer {
         }
     }
 
-    private indexGroups(fields: ProtoField[], scope: string): void {
+    private indexGroups(fields: readonly ProtoField[], scope: string): void {
         for (const field of fields) {
             if (field.type !== FieldType.TYPE_GROUP) continue;
             const type = this.resolve(field.typeName, scope);
@@ -144,14 +144,14 @@ export class ProtobufRenderer {
         return last === start ? String(start) : start + " to " + (last === (enumeration ? 0x7fffffff : 0x1fffffff) ? "max" : last);
     }
 
-    private reserved(ranges: ProtoRange[], names: string[], indent: string, enumeration: boolean): string[] {
+    private reserved(ranges: readonly ProtoRange[], names: readonly string[], indent: string, enumeration: boolean): string[] {
         const lines: string[] = [];
         if (ranges.length) lines.push(indent + "reserved " + ranges.map(range => this.range(range, enumeration)).join(", ") + ";");
         if (names.length) lines.push(indent + "reserved " + names.map(quote).join(", ") + ";");
         return lines;
     }
 
-    private extensions(fields: ProtoField[], syntax: string, indent: string, scope: string): string[] {
+    private extensions(fields: readonly ProtoField[], syntax: string, indent: string, scope: string): string[] {
         const lines: string[] = [];
         for (const field of fields) {
             if (!field.extendee) throw new Error("Missing extendee: " + field.name);
