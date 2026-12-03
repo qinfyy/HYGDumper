@@ -10,13 +10,15 @@ export const gfbsConstant = {
     stringOffset: "Google.FlatBuffers.StringOffset",
     vectorOffset: "Google.FlatBuffers.VectorOffset",
     objectOffset: "Google.FlatBuffers.Offset<",
-    // HYG 1.0.0: the external writer passes its EndTable result to BActivityBannerCfg::__init.
+    // HYG 1.0.0: 外部写入器将 EndTable 结果传给 BActivityBannerCfg::__init。
     externalWriters: [{ writer: 0xc7f5830, initializer: 0x7316560 }]
 } as const;
 
 export const maxTableSlots = 32765;
 
 export function flatSlotId(offset: number | undefined): number | undefined {
-    if (offset === undefined || offset < 4 || offset % 2 || offset >= 4 + maxTableSlots * 2) return undefined;
+    if (offset === undefined || offset < 4 || offset % 2 !== 0 || offset >= 4 + maxTableSlots * 2) {
+        return undefined;
+    }
     return (offset - 4) / 2;
 }
