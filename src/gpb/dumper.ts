@@ -151,14 +151,24 @@ export class ProtoDumper {
             return new ProtoRuntime().probe(klass);
         });
 
-    readonly dump = (options?: ProtoDumpOptions | null): Promise<ProtoDumpResult> => {
-        if (this.active) throw new Error("A protobuf dump is already running");
-        this.session = new ProtoDumpSession(this.catalog, options ?? {});
-        this.active = this.session.run().finally(() => {
-            this.active = undefined;
-        });
-        return this.active;
+    readonly dump = (options: ProtoDumpOptions): Promise<ProtoDumpResult> => {
+        if (!options || typeof options !== "object") {
+            throw new Error("gpb.dump requires query options; use gpb.dumpAll() for full export");
+        }
+        const hasFilter =
+            options.image !== undefined ||
+            options.match !== undefined ||
+            options.count !== undefined ||
+            options.offset !== undefined ||
+            options.interface !== undefined ||
+            Boolean(options.allImages);
+        if (!hasFilter) {
+            throw new Error("gpb.dump requires at least one query filter; use gpb.dumpAll() for full export");
+        }
+        return this.start(options);
     };
+
+    readonly dumpAll = (): Promise<ProtoDumpResult> => this.start({});
 
     readonly status = () => ({ active: this.active !== undefined, result: this.session?.result });
 
@@ -167,5 +177,14 @@ export class ProtoDumper {
     };
 
     readonly wait = (): Promise<ProtoDumpResult> =>
-        this.active ?? (this.session?.result.finished ? Promise.resolve(this.session.result) : this.dump());
+        this.active ?? (this.session?.result.finished ? Promise.resolve(this.session.result) : this.dumpAll());
+
+    private start(options: ProtoDumpOptions): Promise<ProtoDumpResult> {
+        if (this.active) throw new Error("A protobuf dump is already running");
+        this.session = new ProtoDumpSession(this.catalog, options);
+        this.active = this.session.run().finally(() => {
+            this.active = undefined;
+        });
+        return this.active;
+    }
 }

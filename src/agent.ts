@@ -30,6 +30,6 @@ export function installAgent(): void {
         context: hyg.context, assemblies: hyg.assemblies, classes: hyg.classes, findclass: hyg.findClass,
         inspect: hyg.inspect, invoke: hyg.invoke, dump, waitdump: waitDump, canceldump: cancelDump, dumpstatus: dumpStatus,
         gpbclasses: gpb.classes, gpbinspect: gpb.inspect, gpbprobe: gpb.probe,
-        dumpproto: gpb.dump, protostatus: gpb.status, cancelproto: gpb.cancel, waitproto: gpb.wait
+        dumpproto: gpb.dump, dumpprotoall: gpb.dumpAll, protostatus: gpb.status, cancelproto: gpb.cancel, waitproto: gpb.wait
     };
 }

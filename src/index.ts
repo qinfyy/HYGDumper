@@ -8,5 +8,5 @@ setImmediate(() => {
     // }
     const { active, result } = hyg.gpb.status();
     if (active || result) return;
-    hyg.gpb.dump().catch(error => send({ event: "proto-error", error: String(error) }));
+    hyg.gpb.dumpAll().catch(error => send({ event: "proto-error", error: String(error) }));
 });
