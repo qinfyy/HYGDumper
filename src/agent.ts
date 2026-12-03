@@ -8,7 +8,7 @@ import { withThread } from "./il2cpp/thread.js";
 import { cancelDump, dump, dumpStatus, waitDump } from "./dumper.js";
 import { gpb } from "./gpb/index.js";
 
-export const abc = {
+export const hyg = {
     api, addresses, base, withThread, gpb,
     assemblies: () => withThread(assemblies),
     classes: (options?: ClassQuery) => withThread(() => classes(options)),
@@ -25,10 +25,10 @@ export const abc = {
 };
 
 export function installAgent(): void {
-    (globalThis as typeof globalThis & { abc: typeof abc }).abc = abc;
+    (globalThis as typeof globalThis & { hyg: typeof hyg }).hyg = hyg;
     rpc.exports = {
-        context: abc.context, assemblies: abc.assemblies, classes: abc.classes, findclass: abc.findClass,
-        inspect: abc.inspect, invoke: abc.invoke, dump, waitdump: waitDump, canceldump: cancelDump, dumpstatus: dumpStatus,
+        context: hyg.context, assemblies: hyg.assemblies, classes: hyg.classes, findclass: hyg.findClass,
+        inspect: hyg.inspect, invoke: hyg.invoke, dump, waitdump: waitDump, canceldump: cancelDump, dumpstatus: dumpStatus,
         gpbclasses: gpb.classes, gpbinspect: gpb.inspect, gpbprobe: gpb.probe,
         dumpproto: gpb.dump, protostatus: gpb.status, cancelproto: gpb.cancel, waitproto: gpb.wait
     };

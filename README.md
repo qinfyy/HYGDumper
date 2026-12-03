@@ -13,23 +13,23 @@ frida -H 127.0.0.1:27042 -n Gadget --no-auto-reload -l dist/agent.js
 手动查询时加载 `dist/query-agent.js`。
 
 ```javascript
-abc.gpb.classes({ image: "Assembly-Common.dll", match: "Chat", count: 3 })
-abc.gpb.probe({ image: "Assembly-Common.dll", name: "Proto.ChannelChatReq" })
-abc.gpb.dump({ image: "Assembly-Common.dll", match: "CmdChatReflection", count: 1 })
-abc.dump()
+hyg.gpb.classes({ image: "Assembly-Common.dll", match: "Chat", count: 3 })
+hyg.gpb.probe({ image: "Assembly-Common.dll", name: "Proto.ChannelChatReq" })
+hyg.gpb.dump({ image: "Assembly-Common.dll", match: "CmdChatReflection", count: 1 })
+hyg.dump()
 ```
 
-局部 GPB 导出默认写入 `RuntimeDump/gpb-probe/`。`abc.dump()` 手动导出至 `RuntimeDump/dump.cs`。
+局部 GPB 导出默认写入 `RuntimeDump/gpb-probe/`。`hyg.dump()` 手动导出至 `RuntimeDump/dump.cs`。
 
 ```powershell
 frida -H 127.0.0.1:27042 -n Gadget --no-auto-reload -l dist/gfbs-agent.js
 ```
 
 ```javascript
-abc.gfbs.classes({ match: "B7838AE67C33E3BC", count: 1 })
-abc.gfbs.probe("B7838AE67C33E3BC")
-abc.gfbs.dump("B7838AE67C33E3BC")
-abc.gfbs.dumpAll()
+hyg.gfbs.classes({ match: "B7838AE67C33E3BC", count: 1 })
+hyg.gfbs.probe("B7838AE67C33E3BC")
+hyg.gfbs.dump("B7838AE67C33E3BC")
+hyg.gfbs.dumpAll()
 ```
 
 FlatBuffers 全量导出默认写入 `RuntimeDump/dump.fbs`，单类型导出默认写入 `RuntimeDump/gfbs-probe/`。

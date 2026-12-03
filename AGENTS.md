@@ -7,14 +7,14 @@
 - agent 使用 TypeScript、Frida Gum，依赖为 `@types/frida-gum`、`typescript` 和 `frida-compile`。
 - `tsconfig.json` 是 TypeScript 配置依据：ES2022、ESNext、Bundler、strict。不要通过关闭 strict 或滥用 `any` 绕过类型问题。
 - `npm install` 安装依赖，`npm run build` 通过 `build.js` 编译各 agent 到 `dist`。生成的 JS 由构建更新。
-- `agent.js` 安装 `abc` 和 RPC 接口并自动导出 protobuf。`query-agent.js` 只安装接口。`gfbs-agent.js` 提供独立的 FlatBuffers 探查与试验导出。
+- `agent.js` 安装 `hyg` 和 RPC 接口并自动导出 protobuf。`query-agent.js` 只安装接口。`gfbs-agent.js` 提供独立的 FlatBuffers 探查与试验导出。
 
 ## 2. 目录与职责
 
 | 路径 | 职责 |
 | --- | --- |
 | `src/index.ts`、`src/query.ts` | agent 入口与导出调度 |
-| `src/agent.ts` | `abc` 和 RPC 接口，线程作用域包装 |
+| `src/agent.ts` | `hyg` 和 RPC 接口，线程作用域包装 |
 | `src/il2cpp` | 原生 API、指针解码、元数据、线程、调用与对象生命周期 |
 | `src/il2cpp/structs` | Class、Type、Field、Method、Image 等运行时结构 |
 | `src/il2cpp/manage` | 托管对象、集合和反射类型封装 |
@@ -27,7 +27,7 @@
 ## 3. 分层与运行时约束
 
 - 入口只调度。描述符发现、元数据解码和文件渲染各自在所属模块处理。
-- C# 自动导出块保持注释，它是明确保留的关闭开关，不作为死代码清理；手动 `abc.dump()` 接口仍须可用。
+- C# 自动导出块保持注释，它是明确保留的关闭开关，不作为死代码清理；手动 `hyg.dump()` 接口仍须可用。
 - 原生地址集中在 `src/il2cpp/addresses.ts`，GPB 的版本锚点放在 `src/gpb/constant.ts`。结构偏移留在对应封装，使用 HYG 单一版本的布局。
 - libil2cpp 的类型枚举、属性标志和通用位域掩码集中在 `src/il2cpp/constant.ts`，全仓引用具名常量，不直接使用类型编号或属性掩码。头文件已有名称沿用原名；从位域推导的掩码注明结构与依据，不与游戏专属标志、布局偏移或解码密钥混淆。
 - 结构、偏移、密钥与函数语义的改动必须有原生或运行时依据，注释写明版本、相关符号或 RVA。DummyDll 方法体是占位，不能据此判断原生行为，也不能照搬标准 IL2CPP 布局。
@@ -36,7 +36,7 @@
 - 字段是否 static/literal 看属性 flags，不看 offset 的 storageTag；方法入口、invoker 和 MethodInfo 不可混用。
 - 消息识别结合基类及自身实现的 Google.Protobuf 接口。GPB 以运行时 FileDescriptorProto 为依据，字段号、类型、枚举和 oneof 直接取自描述符。
 - CmdId 随 GPB 描述符中的枚举导出。FlatBuffers 按接口、存储类型和原生访问器识别，包括混淆类型。缺失的槽位保留 `UNRESOLVED`，不得重排字段 ID。
-- 全局接口为 `abc`，RPC 名称和调用方式保持不变，`invoke` 保留位置参数接口。删除成员前用 `rg` 核对入口、RPC 和字符串调用，不仅看静态引用。
+- 全局接口为 `hyg`，RPC 名称和调用方式保持不变，`invoke` 保留位置参数接口。删除成员前用 `rg` 核对入口、RPC 和字符串调用，不仅看静态引用。
 
 ## 4. 代码风格与精简
 
