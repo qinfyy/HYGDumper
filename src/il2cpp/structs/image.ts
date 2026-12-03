@@ -4,7 +4,7 @@ import { Il2CppClass } from "./class.js";
 
 export class Il2CppImage extends NativeStruct {
     get name(): string { return api.il2cpp_image_get_name(this.handle); }
-    // HYG 1.0.0: il2cpp_image_get_class (0xE8D990) uses the metadata handle at +0x18.
+    // HYG 1.0.0: il2cpp_image_get_class (0xE8D990) 使用 +0x18 处的元数据句柄。
     get typeStart(): number { return this.handle.add(0x18).readPointer().readS32(); }
     get typeCount(): number { return api.il2cpp_image_get_class_count(this.handle).toNumber(); }
 

@@ -6,7 +6,7 @@ export function checkedLength(value: number, maximum = Number.MAX_SAFE_INTEGER):
     return value;
 }
 
-// HYG 1.0.0: CmdChatReflection::.cctor (0x681A8F0) reads length at +0x18 and data at +0x20.
+// HYG 1.0.0: CmdChatReflection::.cctor (0x681A8F0) 从 +0x18 读取长度，从 +0x20 读取数据。
 export class Il2CppArray extends Il2CppObject {
     get bounds(): NativePointer { return this.handle.add(0x10).readPointer(); }
     get length(): number { return checkedLength(this.handle.add(0x18).readU64().toNumber()); }

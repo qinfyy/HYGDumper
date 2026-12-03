@@ -84,7 +84,7 @@ async function runDump(options: DumpOptions): Promise<DumpResult> {
                         result.dumped++;
                     }
                 });
-                // The native thread scope has ended before yielding to Frida's event loop.
+                // 原生线程作用域已在让出给 Frida 事件循环前结束。
                 await new Promise<void>(resolve => setTimeout(resolve, 0));
             }
             file.flush();

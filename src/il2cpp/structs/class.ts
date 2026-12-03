@@ -23,7 +23,7 @@ export class Il2CppClass extends NativeStruct {
     get fullName(): string { return this.resolveFullName(0); }
     get image(): Il2CppImage { return new Il2CppImage(api.il2cpp_class_get_image(this.handle)); }
     get type(): Il2CppType { return new Il2CppType(api.il2cpp_class_get_type(this.handle)); }
-    // HYG 1.0.0: Class::FromTypeDefinition (0xB450) and GetMethods (0xDAC7D0).
+    // HYG 1.0.0: Class::FromTypeDefinition (0xB450) 与 GetMethods (0xDAC7D0)。
     get flags(): number { return this.handle.add(0x24).readU32(); }
     get kind(): "class" | "struct" | "enum" | "interface" {
         if (this.flags & TYPE_ATTRIBUTE_INTERFACE) return "interface";

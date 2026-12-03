@@ -43,7 +43,7 @@ export function invoke(method?: MethodSelector | null, methodName?: string | nul
     values.forEach((arg, i) => params.add(i * 8).writePointer(argument(arg, allocations)));
     const exception = Memory.alloc(8);
     exception.writePointer(NULL);
-    // The embedding API expects unboxed this for value types; it applies the object-header adjustment.
+    // 嵌入 API 要求值类型传入未装箱的 this 指针；内部会自动处理对象头偏移。
     const instance = argument(object, allocations);
     const result = api.il2cpp_runtime_invoke(selected.handle, instance, params, exception);
     const error = exception.readPointer();

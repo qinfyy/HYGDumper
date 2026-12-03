@@ -2,7 +2,7 @@ import { NativeStruct } from "../memory.js";
 import { Il2CppClass } from "./class.js";
 
 export class Il2CppObject extends NativeStruct {
-    // HYG 1.0.0: il2cpp_object_unbox (0xD3D020) skips the two-pointer object header.
+    // HYG 1.0.0: il2cpp_object_unbox (0xD3D020) 会跳过双指针大小的对象头。
     static readonly headerSize = 0x10;
 
     get klass(): Il2CppClass { return new Il2CppClass(this.handle.readPointer()); }

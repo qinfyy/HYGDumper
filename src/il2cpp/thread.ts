@@ -1,6 +1,6 @@
 import { api } from "./api.js";
 
-// A scope is synchronous: an awaited continuation may execute on a different native thread.
+// 线程作用域必须保持同步：await 之后的续体可能会切换到其他原生线程执行。
 export function withThread<T>(work: (thread: NativePointer) => T extends PromiseLike<unknown> ? never : T): T {
     const before = api.il2cpp_thread_current();
     const domain = api.il2cpp_domain_get();

@@ -6,7 +6,7 @@ import { Il2CppType } from "../structs/type.js";
 import { ManagedCollection } from "./collection.js";
 import { ManagedResult } from "./object.js";
 
-// Use instantiated client methods rather than assuming a List<T> field layout.
+// 调用客户端实例化方法，避免假设 List<T> 的内部字段布局。
 // System.Collections.Generic.List<T>
 export class ManagedList extends ManagedCollection {
     readonly itemMethod: Il2CppMethod;

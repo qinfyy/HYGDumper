@@ -49,7 +49,13 @@ export class ProtobufRenderer {
     file(file: ProtoFile): string {
         const { syntax } = file, scope = this.scope(file);
         if (syntax !== "proto2" && syntax !== "proto3") throw new Error("Unsupported syntax in " + file.name + ": " + syntax);
-        const lines = ["syntax = " + quote(syntax) + ";", ""];
+        const lines = [
+            "// OSRELWin1.0.0 runtime protobuf descriptor schema dump",
+            "// Written by Cyt",
+            "",
+            "syntax = " + quote(syntax) + ";",
+            ""
+        ];
         if (file.packageName) lines.push("package " + file.packageName + ";", "");
         file.imports.forEach((name, index) => lines.push("import " + (file.publicImports.includes(index) ? "public " :
             file.weakImports.includes(index) ? "weak " : "") + quote(name) + ";"));

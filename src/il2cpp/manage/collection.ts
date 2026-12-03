@@ -33,7 +33,7 @@ export class ManagedEnumerator extends ManagedObject {
         this.dispose = this.klass.findMethod("Dispose", { parameterCount: 0, inherited: true, isStatic: false, native: true, explicit: true });
         try {
             this.move = this.method("MoveNext");
-            // Prefer the typed getter over IEnumerator.Current, including explicit interface implementations.
+            // 优先使用强类型 getter，其次回退到 IEnumerator.Current（含显式接口实现）。
             this.currentMethod = Array.from(this.klass.hierarchy()).flatMap(klass => Array.from(klass.methods())).find(method =>
                 (method.name === "get_Current" || method.name.endsWith(".get_Current")) && !method.isStatic &&
                 !method.parameterCount && !method.body.isNull() && method.returnType.tag !== Il2CppTypeEnum.IL2CPP_TYPE_OBJECT) ?? this.method("get_Current");

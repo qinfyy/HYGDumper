@@ -1,5 +1,5 @@
 export const addresses = {
-    // HYG 1.0.0: API slots are populated by il2cpp_get_api_table (RVA 0xEE8C20).
+    // HYG 1.0.0: API 槽位由 il2cpp_get_api_table (RVA 0xEE8C20) 填充。
     apis: {
         "il2cpp_domain_get": 0x26900,
         "il2cpp_domain_get_assemblies": 0xe0f790,
@@ -42,7 +42,7 @@ export const addresses = {
 export const target = Process.getModuleByName("GameAssembly.dll");
 export const base = target.base;
 
-// HYG_OS_Windows_1.0.0: first native type reference and its flags.
+// HYG_OS_Windows_1.0.0: 首个原生类型引用及其标志位。
 if (Process.platform !== "windows" || Process.arch !== "x64" || target.size !== 0x158a3000 ||
     !base.add(0x2ed3800).readPointer().equals(base.add(0x4a1d168)) || base.add(0x4a1d170).readU32() !== 0x001e0000) {
     throw new Error("GameAssembly.dll does not match HYG_OS_Windows_1.0.0");

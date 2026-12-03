@@ -21,14 +21,14 @@ export class FlatBuffersRenderer {
     render(root?: FlatObject): { text: string; unresolved: string[] } {
         const lines = [
             "// OSRELWin1.0.0 runtime flatbuffer schema dump",
-            "// Written by Cyt"
+            "// Written by Cyt",
+            ""
         ];
         const unresolved: string[] = [];
         const lowerBounds = this.schema.lowerBoundTableCount;
         if (lowerBounds > 0) {
-            lines.push(`// 未确认原始声明槽数的表共 ${lowerBounds} 张，其导出槽数仅为下界。`);
+            lines.push(`// 未确认原始声明槽数的表共 ${lowerBounds} 张，其导出槽数仅为下界。`, "");
         }
-        lines.push("");
 
         const declaredNames = new Set<string>();
         for (const enumeration of this.schema.enums) {

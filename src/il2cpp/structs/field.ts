@@ -9,7 +9,7 @@ export class Il2CppField extends NativeStruct {
     get type(): Il2CppType { return new Il2CppType(api.il2cpp_field_get_type(this.handle)); }
     get parent(): NativePointer { return api["il2cpp_field_get_parent"](this.handle); }
     get flags(): number { return this.type.attributes; }
-    // Static/literal attributes are independent of the encoded offset's storage tag.
+    // static 与 literal 属性标志独立于编码偏移中的存储标签。
     get isStatic(): boolean { return (this.flags & FIELD_ATTRIBUTE_STATIC) !== 0; }
     get isLiteral(): boolean { return (this.flags & FIELD_ATTRIBUTE_LITERAL) !== 0; }
     get isReadOnly(): boolean { return (this.flags & FIELD_ATTRIBUTE_INIT_ONLY) !== 0; }
@@ -19,7 +19,7 @@ export class Il2CppField extends NativeStruct {
     get storage(): string {
         if (this.isLiteral) return "literal";
         if (!this.isStatic) return "instance";
-        // HYG 1.0.0: static field read dispatch at RVA 0xDDC277.
+        // HYG 1.0.0: 静态字段读取分发位于 RVA 0xDDC277。
         return ({ 0: "global-static", 1: "thread-static", 2: "global-static-2", 4: "class-static" } as Record<number, string>)[this.storageTag] ?? "unknown-static";
     }
 

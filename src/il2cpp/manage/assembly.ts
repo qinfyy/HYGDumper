@@ -3,7 +3,7 @@ import { Il2CppArray } from "../structs/array.js";
 import { ManagedObject } from "./object.js";
 import { ManagedRuntimeType } from "./runtime-type.js";
 
-// A System.Reflection.Assembly object, not the native Il2CppAssembly returned by Domain.
+// 封装 System.Reflection.Assembly 托管对象，而非 Domain 返回的原生 Il2CppAssembly。
 // System.Reflection.Assembly
 export class ManagedAssembly extends ManagedObject {
     get fullName(): string {
