@@ -26,7 +26,7 @@ export class FlatBuffersRenderer {
         const unresolved: string[] = [];
         const lowerBounds = this.schema.lowerBoundTableCount;
         if (lowerBounds > 0) {
-            lines.push(`// Tables without a verified declared slot count: ${lowerBounds}. Their exported slot counts are lower bounds.`);
+            lines.push(`// 未确认原始声明槽数的表共 ${lowerBounds} 张，其导出槽数仅为下界。`);
         }
         lines.push("");
 
@@ -62,7 +62,7 @@ export class FlatBuffersRenderer {
 
         const name = this.declareNamespace(lines, object.name, declaredNames);
         if (!object.isStruct && object.fieldCount !== undefined) {
-            lines.push(`// Verified declared slot count is ${object.fieldCount}.`);
+            lines.push(`// 已确认声明槽数: ${object.fieldCount}`);
         }
         lines.push((object.isStruct ? "struct " : "table ") + name + " {");
 
@@ -73,8 +73,8 @@ export class FlatBuffersRenderer {
             const field = slots.get(id);
             if (!field || !this.isUsableFieldType(field)) {
                 const detail = field
-                    ? "slot " + id + " " + field.name + " references an unresolved struct"
-                    : "slot " + id;
+                    ? "槽位 " + id + " (" + field.name + ") 引用了未恢复的 struct"
+                    : "槽位 " + id;
                 this.recordUnresolved(lines, unresolved, object.name, detail, "    ");
                 // 使用带 deprecated 的占位字段保留槽位，不生成访问器。
                 lines.push("    " + this.uniqueName("__unresolved_" + id, id, fieldNames) + ":ubyte (id: " + id + ", deprecated);");
@@ -118,7 +118,7 @@ export class FlatBuffersRenderer {
         const message = objectName + ": " + detail;
         if (unresolved.includes(message)) return;
         unresolved.push(message);
-        lines.push(indent + "// UNRESOLVED " + message);
+        lines.push(indent + "// 未恢复 " + message);
     }
 
     private declareNamespace(lines: string[], fullName: string, declaredNames: Set<string>): string {

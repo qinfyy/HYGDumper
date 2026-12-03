@@ -14,7 +14,7 @@ import { Il2CppMethod, Il2CppParameter } from "../il2cpp/structs/method.js";
 
 const indent = "    ";
 const hex = (value: number): string => "0x" + value.toString(16).toUpperCase();
-// Field and Method member-access values are identical in il2cpp-tabledefs.h.
+// il2cpp-tabledefs.h 中字段与方法的成员访问掩码值完全一致。
 const memberAccess: Record<number, string> = {
     [FIELD_ATTRIBUTE_PRIVATE]: "private", [FIELD_ATTRIBUTE_FAM_AND_ASSEM]: "private protected", [FIELD_ATTRIBUTE_ASSEMBLY]: "internal",
     [FIELD_ATTRIBUTE_FAMILY]: "protected", [FIELD_ATTRIBUTE_FAM_OR_ASSEM]: "protected internal", [FIELD_ATTRIBUTE_PUBLIC]: "public"
@@ -31,7 +31,7 @@ export class CSharpRenderer {
     renderHeader(images: readonly { name: string; count: number }[]): string {
         let runningOffset = 0;
         const lines = images.map((image, index) => {
-            const line = "// Image " + index + ": " + image.name + " - " + runningOffset;
+            const line = "// 程序集 " + index + ": " + image.name + " - " + runningOffset;
             runningOffset += image.count;
             return line;
         });
@@ -53,9 +53,9 @@ export class CSharpRenderer {
         if (parent && !["System.Object", "System.ValueType", "System.Enum"].includes(parent.fullName)) bases.push(parent.type.name);
         bases.push(...klass.interfaces.map(type => type.name));
         const lines = [
-            "// Image: " + image + "; TypeDefIndex: " + index,
-            "// Namespace: " + klass.namespace + (klass.declaringClass ? "; DeclaringType: " + klass.declaringClass.fullName : ""),
-            "// RuntimeClass: " + klass + "; InstanceSize: " + hex(klass.instanceSize) + "; StaticSize: " + hex(klass.staticSize),
+            "// 程序集: " + image + "; TypeDefIndex: " + index,
+            "// 命名空间: " + klass.namespace + (klass.declaringClass ? "; 宿主类型: " + klass.declaringClass.fullName : ""),
+            "// 运行时类: " + klass + "; 实例大小: " + hex(klass.instanceSize) + "; 静态大小: " + hex(klass.staticSize),
             modifiers.join(" ") + " " + kind + " " + identifier(klass.name) + (bases.length ? " : " + bases.join(", ") : ""),
             "{"
         ];
@@ -73,7 +73,7 @@ export class CSharpRenderer {
             if (field.isStatic) modifiers.push("static");
             if (field.isReadOnly) modifiers.push("readonly");
         }
-        const location = field.isLiteral ? "literal; value not recovered" : "Offset: " + hex(field.offset) + "; " + field.storage;
+        const location = field.isLiteral ? "字面量; 值未恢复" : "偏移: " + hex(field.offset) + "; " + field.storage;
         return indent + modifiers.filter(Boolean).join(" ") + " " + field.type.name + " " + identifier(field.name) +
             "; // " + location;
     }
