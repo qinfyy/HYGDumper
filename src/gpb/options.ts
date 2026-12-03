@@ -72,27 +72,32 @@ export class UninterpretedOption {
     }
 }
 
+interface OptionProperty {
+    readonly property: string;
+    readonly name: string;
+    readonly kind: "enum" | "string" | "bool" | "number";
+    readonly enumNames?: Record<number, string>;
+}
+
 export class ProtoOptions {
-    private static readonly propertyCache = new Map<string, readonly string[]>();
+    private static readonly propertyCache = new Map<string, readonly OptionProperty[]>();
 
     readonly values: Readonly<Record<string, ProtoOptionValue>>;
     readonly uninterpreted: readonly UninterpretedOption[];
 
     constructor(source: ManagedProto) {
         const values: Record<string, ProtoOptionValue> = {};
-        for (const property of ProtoOptions.optionProperties(source)) {
-            if (!source.has(property)) continue;
-            const returnType = source.method("get_" + property).returnType;
-            const name = toSnakeCase(property);
-            if (returnType.isEnum) {
-                const value = source.number(property);
-                values[name] = new ProtoOptionEnum(value, optionEnums[property]?.[value]);
-            } else if (returnType.name === "string") {
-                values[name] = source.text(property);
-            } else if (returnType.name === "bool") {
-                values[name] = source.bool(property);
+        for (const option of ProtoOptions.optionProperties(source)) {
+            if (!source.has(option.property)) continue;
+            if (option.kind === "enum") {
+                const value = source.number(option.property);
+                values[option.name] = new ProtoOptionEnum(value, option.enumNames?.[value]);
+            } else if (option.kind === "string") {
+                values[option.name] = source.text(option.property);
+            } else if (option.kind === "bool") {
+                values[option.name] = source.bool(option.property);
             } else {
-                values[name] = source.number(property);
+                values[option.name] = source.number(option.property);
             }
         }
         this.values = values;
@@ -111,21 +116,38 @@ export class ProtoOptions {
         return this.values.packed === true;
     }
 
-    private static optionProperties(source: ManagedProto): readonly string[] {
+    private static optionProperties(source: ManagedProto): readonly OptionProperty[] {
         const key = source.klass.toString();
         const cached = ProtoOptions.propertyCache.get(key);
         if (cached) return cached;
 
         const prefix = "get_Has";
-        const properties = [...source.klass.methods()]
-            .filter(
-                method =>
-                    method.name.startsWith(prefix) &&
-                    !method.isStatic &&
-                    method.parameterCount === 0 &&
-                    method.returnType.name === "bool"
-            )
-            .map(method => method.name.slice(prefix.length));
+        const properties: OptionProperty[] = [];
+        for (const method of source.klass.methods()) {
+            if (
+                !method.name.startsWith(prefix) ||
+                method.isStatic ||
+                method.parameterCount !== 0 ||
+                method.returnType.name !== "bool"
+            ) {
+                continue;
+            }
+            const property = method.name.slice(prefix.length);
+            const returnType = source.method("get_" + property).returnType;
+            const kind = returnType.isEnum
+                ? "enum"
+                : returnType.name === "string"
+                    ? "string"
+                    : returnType.name === "bool"
+                        ? "bool"
+                        : "number";
+            properties.push({
+                property,
+                name: toSnakeCase(property),
+                kind,
+                enumNames: kind === "enum" ? optionEnums[property] : undefined
+            });
+        }
         ProtoOptions.propertyCache.set(key, properties);
         return properties;
     }

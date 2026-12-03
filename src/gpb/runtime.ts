@@ -8,8 +8,13 @@ import { ProtocolCatalog } from "./discovery.js";
 import { ManagedFileDescriptor, ManagedMessageDescriptor } from "./managed/descriptor.js";
 import { ProtoFile, ProtoMessage } from "./schema.js";
 
+interface CachedFile {
+    readonly file: ProtoFile;
+    readonly dependencies: CachedFile[];
+}
+
 export class ProtoRuntime {
-    private readonly files = new Map<string, ProtoFile>();
+    private readonly files = new Map<string, CachedFile>();
 
     read(getter: Il2CppMethod): ProtoFile[] {
         const scope = new ObjectScope();
@@ -19,8 +24,9 @@ export class ProtoRuntime {
             const fileHandle = getter.returnType.name === gpbConstant.messageDescriptor
                 ? new ManagedMessageDescriptor(descriptor, scope).file
                 : descriptor;
+            const root = this.loadFile(fileHandle, scope);
             const collected = new Map<string, ProtoFile>();
-            this.collect(fileHandle, collected, scope);
+            this.collect(root, collected);
             return [...collected.values()];
         } finally {
             scope.close();
@@ -51,37 +57,44 @@ export class ProtoRuntime {
         }
     }
 
-    private readFile(handle: NativePointer): ProtoFile {
+    private loadFile(handle: NativePointer, scope: ObjectScope): CachedFile {
         if (handle.isNull()) throw new Error("FileDescriptor is null");
         const key = handle.toString();
         const cached = this.files.get(key);
         if (cached) return cached;
 
-        const scope = new ObjectScope();
+        const descriptor = new ManagedFileDescriptor(handle);
+        const fileScope = new ObjectScope();
+        let file: ProtoFile;
         try {
-            const descriptor = new ManagedFileDescriptor(handle);
-            const file = new ProtoFile(descriptor.proto(scope), descriptor.serializedBytes(scope));
-            this.files.set(key, file);
-            return file;
+            file = new ProtoFile(descriptor.proto(fileScope), descriptor.serializedBytes(fileScope));
         } finally {
-            scope.close();
+            fileScope.close();
         }
-    }
 
-    private collect(handle: NativePointer, collected: Map<string, ProtoFile>, scope: ObjectScope): void {
-        const file = this.readFile(handle);
-        if (collected.has(file.name)) return;
-        collected.set(file.name, file);
-        if (file.imports.length === 0) return;
+        const entry: CachedFile = { file, dependencies: [] };
+        this.files.set(key, entry);
+        if (file.imports.length === 0) return entry;
 
-        const dependencies = new ManagedFileDescriptor(handle).dependencies(scope);
+        const dependencies = descriptor.dependencies(scope);
         const length = checkedLength(dependencies.count, 4096);
         for (let i = 0; i < length; i++) {
-            this.collect(dependencies.get(i, scope).pointer, collected, scope);
+            entry.dependencies.push(this.loadFile(dependencies.get(i, scope).pointer, scope));
         }
-        const missing = file.imports.filter(name => !collected.has(name));
+        return entry;
+    }
+
+    private collect(entry: CachedFile, collected: Map<string, ProtoFile>): void {
+        if (collected.has(entry.file.name)) return;
+        collected.set(entry.file.name, entry.file);
+        if (entry.file.imports.length === 0) return;
+
+        for (const dependency of entry.dependencies) {
+            this.collect(dependency, collected);
+        }
+        const missing = entry.file.imports.filter(name => !collected.has(name));
         if (missing.length > 0) {
-            throw new Error("Missing imports for " + file.name + ": " + missing.join(", "));
+            throw new Error("Missing imports for " + entry.file.name + ": " + missing.join(", "));
         }
     }
 }

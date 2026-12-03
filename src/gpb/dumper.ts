@@ -18,6 +18,7 @@ export interface ProtoDumpResult {
     failed: number;
     cancelled: boolean;
     finished: boolean;
+    elapsedMs: number;
 }
 
 class ProtoDumpSession {
@@ -29,7 +30,7 @@ class ProtoDumpSession {
         private readonly catalog: ProtocolCatalog,
         private readonly options: ProtoDumpOptions
     ) {
-        this.batchSize = options.batchSize ?? 8;
+        this.batchSize = options.batchSize ?? 32;
         if (!Number.isSafeInteger(this.batchSize) || this.batchSize <= 0) {
             throw new Error("Invalid protobuf batchSize");
         }
@@ -40,7 +41,7 @@ class ProtoDumpSession {
             options.offset !== undefined;
         const defaultDir = Process.mainModule.path.replace(/[^\\/]+$/, "");
         const output = options.output ?? defaultDir + (partial ? "RuntimeDump\\gpb-probe" : "RuntimeDump\\gpb");
-        this.result = { output, files: 0, failed: 0, cancelled: false, finished: false };
+        this.result = { output, files: 0, failed: 0, cancelled: false, finished: false, elapsedMs: 0 };
     }
 
     cancel(): void {
@@ -48,6 +49,7 @@ class ProtoDumpSession {
     }
 
     async run(): Promise<ProtoDumpResult> {
+        const startedAt = Date.now();
         const entries = withThread(() => this.catalog.select(this.options, false));
         if (entries.length === 0) throw new Error("No matching HYG protobuf descriptors");
 
@@ -68,6 +70,7 @@ class ProtoDumpSession {
                     }
                 }
             });
+            this.result.elapsedMs = Date.now() - startedAt;
             send({
                 event: "proto-progress",
                 processed: Math.min(first + this.batchSize, entries.length),
@@ -81,6 +84,7 @@ class ProtoDumpSession {
             if (files.size === 0) throw new Error("No HYG file descriptors were recovered");
             this.writeOutput(files);
         }
+        this.result.elapsedMs = Date.now() - startedAt;
         this.result.finished = true;
         send({ event: "proto-complete", ...this.result });
         return this.result;

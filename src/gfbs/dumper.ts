@@ -22,6 +22,7 @@ export interface FlatBufferDumpResult {
     readonly failed: FlatBufferDumpFailure[];
     readonly unresolved: string[];
     readonly declaredFieldCountUnresolved: number;
+    readonly elapsedMs: number;
 }
 
 function writeTextFile(path: string, text: string): void {
@@ -53,6 +54,7 @@ class FlatBufferDumpSession {
     }
 
     async run(): Promise<FlatBufferDumpResult> {
+        const startedAt = Date.now();
         try {
             const { recovery, entries } = withThread(() => ({
                 recovery: new FlatBufferRecovery(false),
@@ -89,20 +91,23 @@ class FlatBufferDumpSession {
             writeTextFile(this.output, errorComments.length > 0 ? text + "\n" + errorComments.join("\n") + "\n" : text);
 
             const declaredFieldCountUnresolved = schema.lowerBoundTableCount;
+            const elapsedMs = Date.now() - startedAt;
             send({
                 event: "gfbs-complete",
                 output: this.output,
                 objects: schema.usableObjectCount,
                 failed: failed.length,
                 unresolved: unresolved.length,
-                declaredFieldCountUnresolved
+                declaredFieldCountUnresolved,
+                elapsedMs
             });
             return {
                 output: this.output,
                 objects: schema.objects.length,
                 failed,
                 unresolved,
-                declaredFieldCountUnresolved
+                declaredFieldCountUnresolved,
+                elapsedMs
             };
         } catch (error) {
             send({ event: "gfbs-error", output: this.output, error: String(error) });
