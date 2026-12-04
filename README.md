@@ -1,6 +1,6 @@
 # HYGDumper
 
-目标版本：《Petit Planet》 `HYG_OS_Windows_1.0.0`
+目标版本：《Petit Planet》 `OSRELWin1.0.0`
 
 ## 构建与运行
 
